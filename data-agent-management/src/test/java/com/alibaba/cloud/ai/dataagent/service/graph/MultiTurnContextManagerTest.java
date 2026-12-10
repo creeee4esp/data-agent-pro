@@ -15,15 +15,18 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.graph;
 
+import com.alibaba.cloud.ai.dataagent.entity.ChatContextSummary;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.graph.Context.ContextSummaryService;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
-import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class MultiTurnContextManagerTest {
 
@@ -31,19 +34,34 @@ class MultiTurnContextManagerTest {
 
 	private MultiTurnContextManager contextManager;
 
+	private ContextSummaryService summaryService;
+
 	@BeforeEach
 	void setUp() {
 		properties = new DataAgentProperties();
-		contextManager = createContextManager(5);
+		contextManager = createContextManager(15);
 	}
 
-	private MultiTurnContextManager createContextManager(int maxTurns) {
-		InMemoryChatMemoryRepository repository = new InMemoryChatMemoryRepository();
-		ChatMemory chatMemory = MessageWindowChatMemory.builder()
-			.chatMemoryRepository(repository)
-			.maxMessages(maxTurns * 2)
-			.build();
-		return new MultiTurnContextManager(properties, chatMemory, repository);
+	private MultiTurnContextManager createContextManager(int maxRawTurns) {
+		properties.getContextSummary().setMaxRawTurns(maxRawTurns);
+		summaryService = mock(ContextSummaryService.class);
+		return new MultiTurnContextManager(properties, summaryService, new InMemoryChatMemoryRepository());
+	}
+
+	private void addTurns(MultiTurnContextManager mgr, int count) {
+		for (int i = 1; i <= count; i++) {
+			mgr.beginTurn("thread-1", "Q" + i);
+			mgr.appendPlannerChunk("thread-1", "P" + i);
+			mgr.finishTurn("thread-1");
+		}
+	}
+
+	private static ChatContextSummary summary(String text, int coveredTurns) {
+		ChatContextSummary summary = new ChatContextSummary();
+		summary.setConversationId("thread-1");
+		summary.setSummary(text);
+		summary.setCoveredTurns(coveredTurns);
+		return summary;
 	}
 
 	@Test
@@ -146,19 +164,50 @@ class MultiTurnContextManagerTest {
 	}
 
 	@Test
-	void buildContext_exceedsMaxTurns_truncatesOldest() {
+	void buildContext_noSummaryOverLimit_keepsRecentAndMarksOmitted() {
 		MultiTurnContextManager mgr = createContextManager(2);
-
-		for (int i = 1; i <= 3; i++) {
-			mgr.beginTurn("thread-1", "Q" + i);
-			mgr.appendPlannerChunk("thread-1", "P" + i);
-			mgr.finishTurn("thread-1");
-		}
+		addTurns(mgr, 3);
 
 		String context = mgr.buildContext("thread-1");
+		assertTrue(context.contains("（第 1～1 轮尚未纳入摘要，已省略）"));
 		assertFalse(context.contains("Q1"));
 		assertTrue(context.contains("Q2"));
 		assertTrue(context.contains("Q3"));
+	}
+
+	@Test
+	void buildContext_withSummary_usesSummaryAndTurnsAfterIt() {
+		addTurns(contextManager, 4);
+		when(summaryService.find("thread-1")).thenReturn(summary("用户关心华东区 GMV", 2));
+
+		String context = contextManager.buildContext("thread-1");
+		assertTrue(context.startsWith("历史摘要（第 1～2 轮）: 用户关心华东区 GMV"));
+		assertFalse(context.contains("Q2"));
+		assertTrue(context.contains("用户: Q3"));
+		assertTrue(context.contains("用户: Q4"));
+		assertFalse(context.contains("已省略"));
+	}
+
+	@Test
+	void buildContext_summaryLagging_keepsSummaryAndRecentRaw() {
+		MultiTurnContextManager mgr = createContextManager(2);
+		addTurns(mgr, 6);
+		when(summaryService.find("thread-1")).thenReturn(summary("早期摘要", 1));
+
+		String context = mgr.buildContext("thread-1");
+		assertTrue(context.contains("历史摘要（第 1～1 轮）: 早期摘要"));
+		assertTrue(context.contains("（第 2～4 轮尚未纳入摘要，已省略）"));
+		assertFalse(context.contains("Q4"));
+		assertTrue(context.contains("Q5"));
+		assertTrue(context.contains("Q6"));
+	}
+
+	@Test
+	void finishTurn_keepsFullHistoryAndSchedulesSummary() {
+		addTurns(contextManager, 20);
+
+		verify(summaryService).scheduleIfNeeded("thread-1", 20);
+		assertTrue(contextManager.buildContext("thread-1").contains("用户: Q20"));
 	}
 
 	@Test

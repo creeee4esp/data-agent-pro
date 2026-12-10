@@ -34,6 +34,10 @@ public class PromptConstant {
 		return new PromptTemplate(PromptLoader.loadPrompt("intent-recognition"));
 	}
 
+	public static PromptTemplate getContextSummaryPromptTemplate() {
+		return new PromptTemplate(PromptLoader.loadPrompt("context-summary"));
+	}
+
 	// evidence-query-rewrite
 	public static PromptTemplate getEvidenceQueryRewritePromptTemplate() {
 		return new PromptTemplate(PromptLoader.loadPrompt("evidence-query-rewrite"));

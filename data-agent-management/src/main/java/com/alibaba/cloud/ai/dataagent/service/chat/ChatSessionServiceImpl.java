@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.service.chat;
 
 import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
+import com.alibaba.cloud.ai.dataagent.mapper.ChatContextSummaryMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatSessionMapper;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +33,8 @@ import java.util.UUID;
 public class ChatSessionServiceImpl implements ChatSessionService {
 
 	private final ChatSessionMapper chatSessionMapper;
+
+	private final ChatContextSummaryMapper chatContextSummaryMapper;
 
 	private final ChatMemory chatMemory;
 
@@ -70,7 +73,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 		List<ChatSession> sessions = chatSessionMapper.selectByAgentId(agentId);
 		LocalDateTime now = LocalDateTime.now();
 		int updated = chatSessionMapper.softDeleteByAgentId(agentId, now);
-		sessions.forEach(session -> chatMemory.clear(session.getId()));
+		sessions.forEach(session -> clearContext(session.getId()));
 		log.info("Cleared {} sessions for agent: {}", updated, agentId);
 	}
 
@@ -110,8 +113,14 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 	public void deleteSession(String sessionId) {
 		LocalDateTime now = LocalDateTime.now();
 		chatSessionMapper.softDeleteById(sessionId, now);
-		chatMemory.clear(sessionId);
+		clearContext(sessionId);
 		log.info("Deleted session: {}", sessionId);
+	}
+
+	/** 删除会话的多轮记忆和摘要。 */
+	private void clearContext(String sessionId) {
+		chatMemory.clear(sessionId);
+		chatContextSummaryMapper.deleteByConversationId(sessionId);
 	}
 
 }

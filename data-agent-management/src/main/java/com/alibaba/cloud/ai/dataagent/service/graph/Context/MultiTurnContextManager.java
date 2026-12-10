@@ -15,11 +15,11 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.graph.Context;
 
+import com.alibaba.cloud.ai.dataagent.entity.ChatContextSummary;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -31,7 +31,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * Manages multi-turn dialogue context for each thread. The context keeps a lightweight
@@ -45,7 +44,7 @@ public class MultiTurnContextManager {
 
 	private final DataAgentProperties properties;
 
-	private final ChatMemory chatMemory;
+	private final ContextSummaryService contextSummaryService;
 
 	private final ChatMemoryRepository chatMemoryRepository;
 
@@ -94,7 +93,13 @@ public class MultiTurnContextManager {
 		}
 
 		String trimmedPlan = StringUtils.abbreviate(plan, properties.getMaxplanlength());
-		chatMemory.add(threadId, List.of(new UserMessage(pending.userQuestion), new AssistantMessage(trimmedPlan)));
+		// 保留完整历史，不再按固定窗口裁剪；超出部分由异步摘要压缩
+		List<Message> messages = new ArrayList<>(chatMemoryRepository.findByConversationId(threadId));
+		messages.add(new UserMessage(pending.userQuestion));
+		messages.add(new AssistantMessage(trimmedPlan));
+		chatMemoryRepository.saveAll(threadId, messages);
+		contextSummaryService.scheduleIfNeeded(threadId, ConversationTurn.fromMessages(messages).size());
+
 	}
 
 	/**
@@ -130,26 +135,30 @@ public class MultiTurnContextManager {
 	}
 
 	/**
-	 * Build multi-turn context string for prompt injection.
+	 * 组装多轮上下文：最新摘要 + 摘要之后的原文。
+	 * <p>
+	 * 原文最多取最近 {@code maxRawTurns} 轮；摘要落后（失败或还没跑完）时，中间没被摘要覆盖、也放不进原文的轮次省略，并注明省略了哪几轮。
 	 * @param threadId conversation thread id
 	 * @return formatted history string
 	 */
 	public String buildContext(String threadId) {
-		List<Message> messages = chatMemory.get(threadId);
-		if (messages.isEmpty()) {
-			return "(无)";
-		}
-		String context = messages.stream()
-			.filter(message -> message.getMessageType() == MessageType.USER
-					|| message.getMessageType() == MessageType.ASSISTANT)
-			.map(message -> formatMessage(message))
-			.collect(Collectors.joining("\n"));
-		return StringUtils.defaultIfBlank(context, "(无)");
-	}
+		List<ConversationTurn> turns = ConversationTurn
+			.fromMessages(chatMemoryRepository.findByConversationId(threadId));
+		ChatContextSummary summary = contextSummaryService.find(threadId);
+		int covered = summary == null ? 0 : Math.min(summary.getCoveredTurns(), turns.size());
+		int from = Math.max(covered, turns.size() - properties.getContextSummary().getMaxRawTurns());
 
-	private String formatMessage(Message message) {
-		String prefix = message.getMessageType() == MessageType.USER ? "用户: " : "AI计划: ";
-		return prefix + message.getText();
+		List<String> parts = new ArrayList<>();
+		if (covered > 0) {
+			parts.add("历史摘要（第 1～" + covered + " 轮）: " + summary.getSummary());
+		}
+		if (from > covered) {
+			parts.add("（第 " + (covered + 1) + "～" + from + " 轮尚未纳入摘要，已省略）");
+		}
+		for (ConversationTurn turn : turns.subList(from, turns.size())) {
+			parts.add(turn.format());
+		}
+		return parts.isEmpty() ? "(无)" : String.join("\n", parts);
 	}
 
 	private static class PendingTurn {

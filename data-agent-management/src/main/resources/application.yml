@@ -35,6 +35,13 @@ spring:
       type: simple
     alibaba:
       data-agent:
+        context-summary:
+          enabled: true
+          max-raw-turns: 15
+          keep-recent-turns: 5
+          max-batch-turns: 20
+          lease-seconds: 120
+          llm-timeout-seconds: 60
         # Schema 召回实现：legacy（默认，原有逻辑）。新实现接入后在这里切换
         schema-linking:
           mode: ${DATA_AGENT_SCHEMA_LINKING_MODE:legacy}

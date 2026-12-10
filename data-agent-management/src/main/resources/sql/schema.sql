@@ -206,6 +206,20 @@ CREATE TABLE IF NOT EXISTS chat_message (
   FOREIGN KEY (session_id) REFERENCES chat_session(id) ON DELETE CASCADE
 ) ENGINE = InnoDB COMMENT = '聊天消息表';
 
+
+-- 多轮上下文摘要表：每个会话一行，保存滚动摘要和它覆盖到的轮数
+CREATE TABLE IF NOT EXISTS chat_context_summary (
+  conversation_id VARCHAR(64) NOT NULL COMMENT '会话ID（与多轮记忆的 conversationId 相同）',
+  summary MEDIUMTEXT COMMENT '滚动摘要',
+  covered_turns INT NOT NULL DEFAULT 0 COMMENT '摘要已覆盖的轮数（从第 1 轮算起）',
+  version INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号，每次写入摘要加 1',
+  lease_token VARCHAR(36) DEFAULT NULL COMMENT '正在执行的摘要任务标识',
+  lease_until DATETIME DEFAULT NULL COMMENT '摘要任务租约到期时间',
+  update_time DATETIME DEFAULT NULL COMMENT '摘要更新时间',
+  PRIMARY KEY (conversation_id)
+) ENGINE = InnoDB COMMENT = '多轮上下文摘要表';
+
+
 -- 用户Prompt配置表
 CREATE TABLE IF NOT EXISTS user_prompt_config (
   id VARCHAR(36) NOT NULL COMMENT '配置ID（UUID）',

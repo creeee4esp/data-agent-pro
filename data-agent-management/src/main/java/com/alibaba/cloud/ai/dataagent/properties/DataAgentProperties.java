@@ -62,6 +62,35 @@ public class DataAgentProperties {
 	private SchemaLinking schemaLinking = new SchemaLinking();
 
 	/**
+	 * 多轮上下文的异步摘要，前缀 spring.ai.alibaba.data-agent.context-summary
+	 */
+	private ContextSummary contextSummary = new ContextSummary();
+
+	@Getter
+	@Setter
+	public static class ContextSummary {
+
+		/** 是否开启异步摘要。关闭时上下文只取最近 maxRawTurns 轮原文。 */
+		private boolean enabled = true;
+
+		/** 摘要之后的原文超过这么多轮时触发摘要；读取上下文时原文最多也只取这么多轮。 */
+		private int maxRawTurns = 15;
+
+		/** 摘要后保留的最近原文轮数（这些轮不进摘要）。 */
+		private int keepRecentTurns = 5;
+
+		/** 单次摘要最多合并多少轮，防止积压时一次塞给大模型太多。 */
+		private int maxBatchTurns = 20;
+
+		/** 摘要任务的租约时长（秒）；实例宕机时租约到期后可被接管。 */
+		private int leaseSeconds = 120;
+
+		/** 单次大模型调用的超时（秒）。 */
+		private int llmTimeoutSeconds = 60;
+
+	}
+
+	/**
 	 * 智能体知识相关配置, 前缀spring.ai.alibaba.data-agent.agent-knowledge
 	 */
 	private AgentKnowledge agentKnowledge = new AgentKnowledge();
