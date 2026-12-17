@@ -216,6 +216,7 @@ tools/reranker/.venv/Scripts/python tools/reranker/server.py \
 | [开发者指南](docs/DEVELOPER_GUIDE.md) | 开发环境、配置手册、扩展开发 |
 | [高级功能](docs/ADVANCED_FEATURES.md) | API Key、MCP、混合检索、Python 沙盒 |
 | [知识配置最佳实践](docs/KNOWLEDGE_USAGE.md) | 语义模型、业务知识与智能体知识 |
+| [导入本地测试数据](docs/AGENT_SEED_TEST_DATA.md) | 给 AI 助手的操作指南：生成三档测试库、导入向量和知识（可复用向量缓存） |
 
 ## 📄 版权与许可
 

@@ -66,7 +66,7 @@ SET GLOBAL table_definition_cache = 8000;
 
 ```bash
 git clone https://github.com/creeee4esp/data-agent-pro.git
-cd data-agent-promax/tools/dataset-gen
+cd data-agent-pro/tools/dataset-gen
 python -m pip install -r requirements.txt            # 生成器只依赖 PyMySQL、PyYAML
 python -m pip install -r requirements-report.txt     # 可选：统计图表需要 matplotlib
 ```

@@ -10,7 +10,7 @@ spring:
       elasticsearch:
         index-name: ${ELASTICSEARCH_INDEX_NAME:spring-ai-document-index}
         dimensions: 1024
-        # 索引已存在时不会重建（数据已用评测缓存导入，见 DataAgent-notes/seed）
+        # 索引不存在时自动创建，已存在时不会重建（导入测试数据见 docs/AGENT_SEED_TEST_DATA.md）
         initialize-schema: true
     alibaba:
       data-agent:
