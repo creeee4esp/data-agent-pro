@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -709,7 +710,11 @@ class NodeTracingLifecycleListenerTest {
 		otherRoot.end();
 		LangfuseService.discardAccumulators(otherThread);
 
+		// 两个 span 可能在同一时钟刻度内开始，按开始时间排序不稳定：按父 span（各自线程的根 span）区分
 		List<SpanData> spans = nodeSpans();
+		if (spans.get(0).getParentSpanId().equals(otherRoot.getSpanContext().getSpanId())) {
+			spans = Arrays.asList(spans.get(1), spans.get(0));
+		}
 		assertEquals(300L, spans.get(0).getAttributes().get(PROMPT_TOKENS));
 		assertEquals(6L, spans.get(1).getAttributes().get(PROMPT_TOKENS));
 		// 各自的 attempt 都从 1 开始，没有互相影响

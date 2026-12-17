@@ -253,13 +253,15 @@ class PromptHelperTest {
 
 	@Test
 	void buildBusinessKnowledgePrompt_blankContent_usesDefault() {
-		String result = PromptHelper.buildBusinessKnowledgePrompt("");
+		// StringTemplate 渲染时按系统换行符输出（Windows 上是 \r\n），比较前统一成 \n
+		String result = PromptHelper.buildBusinessKnowledgePrompt("").replace("\r\n", "\n");
 		assertTrue(result.contains("<business_knowledge>\n无\n</business_knowledge>"));
 	}
 
 	@Test
 	void buildBusinessKnowledgePrompt_nullContent_usesDefault() {
-		String result = PromptHelper.buildBusinessKnowledgePrompt(null);
+		// StringTemplate 渲染时按系统换行符输出（Windows 上是 \r\n），比较前统一成 \n
+		String result = PromptHelper.buildBusinessKnowledgePrompt(null).replace("\r\n", "\n");
 		assertTrue(result.contains("<business_knowledge>\n无\n</business_knowledge>"));
 	}
 
@@ -272,13 +274,15 @@ class PromptHelperTest {
 
 	@Test
 	void buildAgentKnowledgePrompt_blankContent_usesDefault() {
-		String result = PromptHelper.buildAgentKnowledgePrompt("");
+		// StringTemplate 渲染时按系统换行符输出（Windows 上是 \r\n），比较前统一成 \n
+		String result = PromptHelper.buildAgentKnowledgePrompt("").replace("\r\n", "\n");
 		assertTrue(result.contains("<agent_knowledge>\n无\n</agent_knowledge>"));
 	}
 
 	@Test
 	void buildAgentKnowledgePrompt_nullContent_usesDefault() {
-		String result = PromptHelper.buildAgentKnowledgePrompt(null);
+		// StringTemplate 渲染时按系统换行符输出（Windows 上是 \r\n），比较前统一成 \n
+		String result = PromptHelper.buildAgentKnowledgePrompt(null).replace("\r\n", "\n");
 		assertTrue(result.contains("<agent_knowledge>\n无\n</agent_knowledge>"));
 	}
 

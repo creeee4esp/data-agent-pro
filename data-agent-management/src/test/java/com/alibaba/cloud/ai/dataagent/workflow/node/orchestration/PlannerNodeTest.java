@@ -227,7 +227,8 @@ class PlannerNodeTest {
 
 		assertEquals("查询所有用户信息", plan.getExecutionPlan().get(0).getToolParameters().getInstruction());
 		assertTrue(promptCaptor.getValue().contains("请不要使用Python分析，直接用SQL"));
-		assertTrue(promptCaptor.getValue().contains(VALID_PLAN_JSON.trim()));
+		// StringTemplate 渲染时按系统换行符输出（Windows 上是 \r\n），比较前统一成 \n
+		assertTrue(promptCaptor.getValue().replace("\r\n", "\n").contains(VALID_PLAN_JSON.trim()));
 	}
 
 	@Test
