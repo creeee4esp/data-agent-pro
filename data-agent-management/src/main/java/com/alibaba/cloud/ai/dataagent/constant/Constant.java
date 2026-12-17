@@ -73,6 +73,9 @@ public final class Constant {
 
 	public static final String SEMANTIC_CONSISTENCY_NODE_OUTPUT = "SEMANTIC_CONSISTENCY_NODE_OUTPUT";
 
+	// SQL 安全校验节点输出：是否通过
+	public static final String SQL_GUARD_NODE_OUTPUT = "SQL_GUARD_NODE_OUTPUT";
+
 	public static final String PLANNER_NODE_OUTPUT = "PLANNER_NODE_OUTPUT";
 
 	public static final String SQL_EXECUTE_NODE_OUTPUT = "SQL_EXECUTE_NODE_OUTPUT";
@@ -117,6 +120,8 @@ public final class Constant {
 	public static final String SQL_EXECUTE_NODE = "SQL_EXECUTE_NODE";
 
 	public static final String SEMANTIC_CONSISTENCY_NODE = "SEMANTIC_CONSISTENCY_NODE";
+
+	public static final String SQL_GUARD_NODE = "SQL_GUARD_NODE";
 
 	public static final String HUMAN_FEEDBACK_NODE = "HUMAN_FEEDBACK_NODE";
 

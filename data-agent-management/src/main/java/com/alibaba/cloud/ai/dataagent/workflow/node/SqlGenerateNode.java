@@ -94,7 +94,11 @@ public class SqlGenerateNode implements NodeAction {
 				SqlRetryDto.empty());
 		String failedSql = StateUtil.getStringValue(state, SQL_GENERATE_OUTPUT, "");
 
-		if (retryDto.sqlExecuteFail()) {
+		if (retryDto.guardFail()) {
+			displayMessage = "上次SQL未通过安全校验，重新生成SQL...";
+			sqlFlux = handleRetryGenerateSql(state, failedSql, retryDto.reason(), promptForSql);
+		}
+		else if (retryDto.sqlExecuteFail()) {
 			displayMessage = "检测到SQL执行异常，开始重新生成SQL...";
 			sqlFlux = handleRetryGenerateSql(state, failedSql, retryDto.reason(), promptForSql);
 		}
@@ -142,8 +146,8 @@ public class SqlGenerateNode implements NodeAction {
 	}
 
 	private boolean isUnchangedExecutionRetry(SqlRetryDto retryDto, String failedSql, String generatedSql) {
-		return retryDto.sqlExecuteFail() && StringUtils.isNotBlank(failedSql) && StringUtils.isNotBlank(generatedSql)
-				&& normalizeSql(failedSql).equals(normalizeSql(generatedSql));
+		return (retryDto.sqlExecuteFail() || retryDto.guardFail()) && StringUtils.isNotBlank(failedSql)
+				&& StringUtils.isNotBlank(generatedSql) && normalizeSql(failedSql).equals(normalizeSql(generatedSql));
 	}
 
 	private String normalizeSql(String sql) {

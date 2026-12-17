@@ -19,7 +19,6 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
 import static com.alibaba.cloud.ai.dataagent.support.GraphNodeTestSupport.execute;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -195,36 +194,6 @@ class SemanticConsistencyNodeTest {
 		RuntimeException exception = assertThrowsExactly(RuntimeException.class,
 				() -> semanticConsistencyNode.apply(state));
 		assertEquals("Service unavailable", exception.getMessage());
-	}
-
-	@Test
-	void apply_unresolvedPlaceholder_skipsLlmAndRequestsRegeneration() throws Exception {
-		OverAllState state = createTestState();
-		setupBasicState(state, "SELECT id FROM users WHERE id = ?");
-
-		Map<String, Object> result = execute(semanticConsistencyNode.apply(state), SEMANTIC_CONSISTENCY_NODE_OUTPUT)
-			.finalResult();
-
-		assertEquals(false, result.get(SEMANTIC_CONSISTENCY_NODE_OUTPUT));
-		SqlRetryDto retry = (SqlRetryDto) result.get(SQL_REGENERATE_REASON);
-		assertTrue(retry.semanticFail());
-		assertTrue(retry.reason().contains("unresolved '?'"));
-		verify(nl2SqlService, never()).performSemanticConsistency(any(SemanticConsistencyDTO.class));
-	}
-
-	@Test
-	void apply_multipleStatements_skipsLlmAndRequestsRegeneration() throws Exception {
-		OverAllState state = createTestState();
-		setupBasicState(state, "SELECT id FROM users; SELECT name FROM users;");
-
-		Map<String, Object> result = execute(semanticConsistencyNode.apply(state), SEMANTIC_CONSISTENCY_NODE_OUTPUT)
-			.finalResult();
-
-		assertEquals(false, result.get(SEMANTIC_CONSISTENCY_NODE_OUTPUT));
-		SqlRetryDto retry = (SqlRetryDto) result.get(SQL_REGENERATE_REASON);
-		assertTrue(retry.semanticFail());
-		assertTrue(retry.reason().contains("2 executable statements"));
-		verify(nl2SqlService, never()).performSemanticConsistency(any(SemanticConsistencyDTO.class));
 	}
 
 }

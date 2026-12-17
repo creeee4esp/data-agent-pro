@@ -383,4 +383,23 @@ class SqlGenerateNodeTest {
 		assertTrue(execution.streamedText().contains("SELECT * FROM users"));
 	}
 
+	@Test
+	void apply_guardRejection_passesReasonAndStopsWhenSqlUnchanged() throws Exception {
+		OverAllState state = createTestState();
+		setupBasicState(state);
+		state.updateState(Map.of(SQL_REGENERATE_REASON, SqlRetryDto.guard("上一次 SQL 未通过安全校验：[TABLE_NOT_ALLOWED]"),
+				SQL_GENERATE_OUTPUT, "SELECT * FROM hr_salary"));
+
+		when(properties.getMaxSqlRetryCount()).thenReturn(10);
+		when(nl2SqlService.generateSql(any())).thenReturn(Flux.just("SELECT * FROM hr_salary"));
+		when(nl2SqlService.sqlTrim(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		NodeExecution execution = execute(sqlGenerateNode.apply(state), SQL_GENERATE_OUTPUT);
+
+		ArgumentCaptor<SqlGenerationDTO> requestCaptor = ArgumentCaptor.forClass(SqlGenerationDTO.class);
+		verify(nl2SqlService).generateSql(requestCaptor.capture());
+		assertTrue(requestCaptor.getValue().getExceptionMessage().contains("TABLE_NOT_ALLOWED"));
+		assertEquals(StateGraph.END, execution.finalResult().get(SQL_GENERATE_OUTPUT));
+	}
+
 }

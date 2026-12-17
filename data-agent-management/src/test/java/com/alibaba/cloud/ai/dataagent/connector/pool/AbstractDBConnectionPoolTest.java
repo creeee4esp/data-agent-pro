@@ -300,4 +300,17 @@ class AbstractDBConnectionPoolTest {
 
 	}
 
+	@Test
+	void disableMultiQueries_forcesFalseOnMysqlOnly() {
+		assertEquals("jdbc:mysql://h:3306/db?a=1&allowMultiQueries=false&b=2",
+				AbstractDBConnectionPool.disableMultiQueries("jdbc:mysql://h:3306/db?a=1&allowMultiQueries=true&b=2"));
+		assertEquals("jdbc:mysql://h:3306/db?a=1&allowMultiQueries=false",
+				AbstractDBConnectionPool.disableMultiQueries("jdbc:mysql://h:3306/db?a=1"));
+		assertEquals("jdbc:mysql://h:3306/db?allowMultiQueries=false",
+				AbstractDBConnectionPool.disableMultiQueries("jdbc:mysql://h:3306/db"));
+		assertEquals("jdbc:mysql://h/db?allowMultiQueries=false",
+				AbstractDBConnectionPool.disableMultiQueries("jdbc:mysql://h/db?allowMultiQueries=false"));
+		assertEquals("jdbc:postgresql://h/db", AbstractDBConnectionPool.disableMultiQueries("jdbc:postgresql://h/db"));
+	}
+
 }

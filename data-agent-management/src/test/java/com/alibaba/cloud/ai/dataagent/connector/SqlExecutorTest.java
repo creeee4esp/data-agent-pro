@@ -18,6 +18,7 @@ package com.alibaba.cloud.ai.dataagent.connector;
 import com.alibaba.cloud.ai.dataagent.bo.schema.ResultSetBO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -318,6 +319,36 @@ class SqlExecutorTest {
 	void constants_areCorrect() {
 		assertEquals(1000, SqlExecutor.RESULT_SET_LIMIT);
 		assertEquals(30, SqlExecutor.STATEMENT_TIMEOUT);
+	}
+
+	@Test
+	void executeSqlAndReturnObject_writeStatement_isRejectedBeforeExecution() throws SQLException {
+		when(connection.getMetaData()).thenReturn(databaseMetaData);
+		when(databaseMetaData.getDatabaseProductName()).thenReturn("MySQL");
+
+		SQLException error = assertThrows(SQLException.class,
+				() -> SqlExecutor.executeSqlAndReturnObject(connection, null, "DELETE FROM users"));
+
+		assertTrue(error.getMessage().startsWith("Rejected by SQL guard"));
+		verify(connection, never()).createStatement();
+	}
+
+	@Test
+	void executeSqlAndReturnObject_setsConnectionReadOnlyAndRestoresIt() throws SQLException {
+		when(connection.getMetaData()).thenReturn(databaseMetaData);
+		when(databaseMetaData.getDatabaseProductName()).thenReturn("MySQL");
+		when(connection.isReadOnly()).thenReturn(false);
+		when(connection.createStatement()).thenReturn(statement);
+		when(statement.executeQuery("SELECT 1")).thenReturn(resultSet);
+		when(resultSet.getMetaData()).thenReturn(resultSetMetaData);
+		when(resultSetMetaData.getColumnCount()).thenReturn(0);
+
+		SqlExecutor.executeSqlAndReturnObject(connection, null, "SELECT 1");
+
+		InOrder order = inOrder(connection, statement);
+		order.verify(connection).setReadOnly(true);
+		order.verify(statement).executeQuery("SELECT 1");
+		order.verify(connection).setReadOnly(false);
 	}
 
 }

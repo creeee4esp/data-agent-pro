@@ -17,7 +17,9 @@ package com.alibaba.cloud.ai.dataagent.connector;
 
 import com.alibaba.cloud.ai.dataagent.bo.schema.ResultSetBO;
 import com.alibaba.cloud.ai.dataagent.enums.DatabaseDialectEnum;
+import com.alibaba.cloud.ai.dataagent.service.sql.guard.SqlGuard;
 import com.alibaba.cloud.ai.dataagent.util.ResultSetConvertUtil;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.sql.Connection;
@@ -26,10 +28,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Responsible for executing SQL and returning structured results.
  */
+@Slf4j
 public class SqlExecutor {
 
 	public static final Integer RESULT_SET_LIMIT = 1000;
@@ -45,6 +49,17 @@ public class SqlExecutor {
 	 */
 	public static ResultSetBO executeSqlAndReturnObject(Connection connection, String schema, String sql)
 			throws SQLException {
+		// 兜底：不管从哪条路径调用，写操作和多语句都不允许执行（节点层的 SqlGuardNode 负责把原因反馈给模型）
+		String dialectName = connection.getMetaData().getDatabaseProductName();
+		Optional<String> violation = SqlGuard.findWriteViolation(sql, dialectName);
+		if (violation.isPresent()) {
+			throw new SQLException("Rejected by SQL guard: " + violation.get());
+		}
+		// 只读连接：MySQL、PostgreSQL 等会把它当作只读事务，在数据库层拒绝写操作
+		boolean wasReadOnly = isReadOnly(connection);
+		if (!wasReadOnly) {
+			setReadOnly(connection, true);
+		}
 		try (Statement statement = connection.createStatement()) {
 			statement.setMaxRows(RESULT_SET_LIMIT);
 			statement.setQueryTimeout(STATEMENT_TIMEOUT);
@@ -76,6 +91,30 @@ public class SqlExecutor {
 			try (ResultSet rs = statement.executeQuery(sql)) {
 				return ResultSetBuilder.buildFrom(rs, schema);
 			}
+		}
+		finally {
+			if (!wasReadOnly) {
+				setReadOnly(connection, false);
+			}
+		}
+	}
+
+	private static boolean isReadOnly(Connection connection) {
+		try {
+			return connection.isReadOnly();
+		}
+		catch (SQLException e) {
+			return false;
+		}
+	}
+
+	/** 驱动不支持只读模式时（如部分 Hive 驱动）只记日志，不影响执行。 */
+	private static void setReadOnly(Connection connection, boolean readOnly) {
+		try {
+			connection.setReadOnly(readOnly);
+		}
+		catch (SQLException e) {
+			log.debug("Connection does not support read-only mode: {}", e.getMessage());
 		}
 	}
 

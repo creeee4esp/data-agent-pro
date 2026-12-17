@@ -223,6 +223,11 @@ const NODE_LABEL_MAP: Record<string, NodeDef> = {
 		label: 'SQL 生成',
 		icon: 'mdi-code-braces',
 	},
+	SqlGuardNode: {
+		nodeName: 'SqlGuardNode',
+		label: 'SQL 安全校验',
+		icon: 'mdi-shield-check-outline',
+	},
 	SemanticConsistencyNode: {
 		nodeName: 'SemanticConsistencyNode',
 		label: '语义一致性校验',

@@ -19,11 +19,9 @@ import com.alibaba.cloud.ai.dataagent.bo.schema.ResultSetBO;
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
+import com.alibaba.cloud.ai.dataagent.service.sql.guard.SqlCheckResult;
+import com.alibaba.cloud.ai.dataagent.service.sql.guard.SqlGuard;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
-import com.alibaba.druid.DbType;
-import com.alibaba.druid.sql.SQLUtils;
-import com.alibaba.druid.sql.ast.SQLStatement;
-import com.alibaba.druid.sql.ast.statement.SQLSelectStatement;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -229,20 +227,10 @@ final class SchemaCompletionTools {
 		}
 	}
 
-	/** 只允许单条 SELECT；返回拒绝原因，通过时返回 {@code null}。 */
+	/** 只允许单条只读查询（规则见 {@link SqlGuard}）；返回拒绝原因，通过时返回 {@code null}。 */
 	static String readOnlyViolation(String sql, String dialect) {
-		List<SQLStatement> statements;
-		try {
-			DbType dbType = dialect == null ? null : DbType.of(dialect.toLowerCase());
-			statements = SQLUtils.parseStatements(sql, dbType == null ? DbType.other : dbType);
-		}
-		catch (RuntimeException e) {
-			return "SQL 无法解析：" + e.getMessage();
-		}
-		if (statements.size() != 1 || !(statements.get(0) instanceof SQLSelectStatement)) {
-			return "只允许执行一条 SELECT 语句。";
-		}
-		return null;
+		SqlCheckResult check = SqlGuard.check(sql, dialect, null);
+		return check.passed() ? null : check.getViolations().get(0).getMessage();
 	}
 
 	static String formatRows(ResultSetBO result, int previewRows) {

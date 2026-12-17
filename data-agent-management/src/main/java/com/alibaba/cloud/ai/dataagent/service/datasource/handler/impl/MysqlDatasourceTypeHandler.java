@@ -36,7 +36,7 @@ public class MysqlDatasourceTypeHandler implements DatasourceTypeHandler {
 			return datasource.getConnectionUrl();
 		}
 		return String.format(
-				"jdbc:mysql://%s:%d/%s?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowMultiQueries=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai",
+				"jdbc:mysql://%s:%d/%s?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai",
 				datasource.getHost(), datasource.getPort(), datasource.getDatabaseName());
 	}
 

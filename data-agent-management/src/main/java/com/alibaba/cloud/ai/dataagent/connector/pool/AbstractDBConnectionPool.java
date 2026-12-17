@@ -28,6 +28,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -182,9 +183,25 @@ public abstract class AbstractDBConnectionPool implements DBConnectionPool {
 	 * useful for resource cleanup in special scenarios.
 	 */
 
+	/**
+	 * MySQL URL 的 allowMultiQueries 一律改为 false，没有这个参数时补上；其他数据库原样返回。
+	 */
+	static String disableMultiQueries(String url) {
+		if (url == null || !url.startsWith("jdbc:mysql:")) {
+			return url;
+		}
+		String replaced = url.replaceAll("(?i)allowMultiQueries=true", "allowMultiQueries=false");
+		if (replaced.toLowerCase(Locale.ROOT).contains("allowmultiqueries=")) {
+			return replaced;
+		}
+		return replaced + (replaced.contains("?") ? "&" : "?") + "allowMultiQueries=false";
+	}
+
 	public DataSource createdDataSource(String url, String username, String password) throws Exception {
 
 		String driver = getDriver();
+		// 业务库连接一律禁止多语句，防止 "select 1; drop table x" 这类注入
+		url = disableMultiQueries(url);
 
 		String filters = "wall,stat";
 		if (driver != null && driver.toLowerCase().contains("dm.jdbc.driver.dmdriver")) {

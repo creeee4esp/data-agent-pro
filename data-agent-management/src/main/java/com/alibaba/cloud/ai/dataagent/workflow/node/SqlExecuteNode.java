@@ -31,6 +31,7 @@ import com.alibaba.cloud.ai.dataagent.connector.DbQueryParameter;
 import com.alibaba.cloud.ai.dataagent.connector.accessor.Accessor;
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SqlRetryDto;
+import com.alibaba.cloud.ai.dataagent.service.sql.guard.SqlFeedback;
 import com.alibaba.cloud.ai.dataagent.dto.planner.ExecutionStep;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
@@ -154,7 +155,7 @@ public class SqlExecuteNode implements NodeAction {
 			.onErrorResume(e -> {
 				String errorMessage = e.getMessage();
 				log.error("SQL execution failed - SQL as follows: \n {} \n ", sqlQuery, e);
-				result.put(SQL_REGENERATE_REASON, SqlRetryDto.sqlExecute(errorMessage));
+				result.put(SQL_REGENERATE_REASON, SqlRetryDto.sqlExecute(SqlFeedback.executionFailed(e)));
 				return Flux.just(ChatResponseUtil.createResponse("SQL执行失败: " + errorMessage));
 			});
 

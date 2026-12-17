@@ -15,7 +15,15 @@
  */
 package com.alibaba.cloud.ai.dataagent.dto.datasource;
 
-public record SqlRetryDto(String reason, boolean semanticFail, boolean sqlExecuteFail) {
+/**
+ * 打回给 SQL 生成节点重写的原因。{@code guardFail}：未通过 SqlGuardNode 的安全校验。
+ */
+public record SqlRetryDto(String reason, boolean semanticFail, boolean sqlExecuteFail, boolean guardFail) {
+
+	/** 兼容原来的三参数构造。 */
+	public SqlRetryDto(String reason, boolean semanticFail, boolean sqlExecuteFail) {
+		this(reason, semanticFail, sqlExecuteFail, false);
+	}
 
 	public static SqlRetryDto semantic(String reason) {
 		return new SqlRetryDto(reason, true, false);
@@ -23,6 +31,10 @@ public record SqlRetryDto(String reason, boolean semanticFail, boolean sqlExecut
 
 	public static SqlRetryDto sqlExecute(String reason) {
 		return new SqlRetryDto(reason, false, true);
+	}
+
+	public static SqlRetryDto guard(String reason) {
+		return new SqlRetryDto(reason, false, false, true);
 	}
 
 	public static SqlRetryDto empty() {
