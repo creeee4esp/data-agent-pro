@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.vectorstore;
 
+import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.dto.search.AgentSearchRequest;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import org.junit.jupiter.api.BeforeEach;
@@ -221,6 +222,47 @@ class AgentVectorStoreServiceImplTest {
 	@Test
 	void getDocumentsOnlyByFilter_nullFilter_throws() {
 		assertThrows(IllegalArgumentException.class, () -> service.getDocumentsOnlyByFilter(null, 10));
+	}
+
+	@Test
+	void hasTableDocuments_queriesInBatchesSoLargeSchemasDoNotHitClauseLimits() {
+		List<String> tables = new ArrayList<>();
+		for (int i = 0; i < 250; i++) {
+			tables.add("t" + i);
+		}
+		AgentVectorStoreServiceImpl spy = spy(service);
+		doAnswer(invocation -> {
+			int limit = invocation.getArgument(1);
+			assertTrue(limit <= AgentVectorStoreServiceImpl.TABLE_CHECK_BATCH_SIZE + 5, "batch too large: " + limit);
+			List<Document> docs = new ArrayList<>();
+			for (String name : tables) {
+				docs.add(new Document(name, Map.of(DocumentMetadataConstant.NAME, name)));
+			}
+			return docs;
+		}).when(spy).getDocumentsOnlyByFilter(any(), anyInt());
+
+		spy.hasTableDocuments(1, tables);
+
+		verify(spy, times(3)).getDocumentsOnlyByFilter(any(), anyInt());
+	}
+
+	@Test
+	void hasTableDocuments_missingTableInAnyBatchMeansNotInitialized() {
+		List<String> tables = new ArrayList<>();
+		for (int i = 0; i < 150; i++) {
+			tables.add("t" + i);
+		}
+		AgentVectorStoreServiceImpl spy = spy(service);
+		// 第一批全部存在，第二批一张都没有
+		doAnswer(invocation -> {
+			List<Document> docs = new ArrayList<>();
+			for (String name : tables.subList(0, AgentVectorStoreServiceImpl.TABLE_CHECK_BATCH_SIZE)) {
+				docs.add(new Document(name, Map.of(DocumentMetadataConstant.NAME, name)));
+			}
+			return docs;
+		}).doReturn(new ArrayList<Document>()).when(spy).getDocumentsOnlyByFilter(any(), anyInt());
+
+		assertFalse(spy.hasTableDocuments(1, tables));
 	}
 
 }

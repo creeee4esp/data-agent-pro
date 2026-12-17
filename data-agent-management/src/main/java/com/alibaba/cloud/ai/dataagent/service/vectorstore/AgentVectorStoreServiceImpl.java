@@ -330,18 +330,32 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 		return !getDocumentsOnlyByFilter(filter, 1).isEmpty();
 	}
 
+	/**
+	 * hasTableDocuments 每次查询的表名个数。ES 上 IN 条件会被转成 query_string，只有第一个值限定在 name 字段，其余值查所有字段，
+	 * 实测超过约 250 个值就报 too many clauses。
+	 */
+	static final int TABLE_CHECK_BATCH_SIZE = 100;
+
 	@Override
 	public boolean hasTableDocuments(Integer datasourceId, List<String> tableNames) {
 		Assert.notNull(datasourceId, "DatasourceId cannot be null.");
 		Assert.notEmpty(tableNames, "Table names cannot be empty.");
-		Filter.Expression filter = DynamicFilterService.buildFilterExpressionForSearchTables(datasourceId, tableNames);
-		List<Document> documents = getDocumentsOnlyByFilter(filter, tableNames.size() + 5);
-		Set<String> storedTableNames = documents.stream()
-			.map(document -> document.getMetadata().get(DocumentMetadataConstant.NAME))
-			.filter(Objects::nonNull)
-			.map(Object::toString)
-			.collect(java.util.stream.Collectors.toSet());
-		return storedTableNames.containsAll(tableNames);
+		// 分批查询：几千张表一次放进 IN 条件，ES 会因子句过多报错（启动时被误判为"未初始化"）
+		Set<String> storedTableNames = new HashSet<>();
+		for (int from = 0; from < tableNames.size(); from += TABLE_CHECK_BATCH_SIZE) {
+			List<String> batch = tableNames.subList(from, Math.min(from + TABLE_CHECK_BATCH_SIZE, tableNames.size()));
+			Filter.Expression filter = DynamicFilterService.buildFilterExpressionForSearchTables(datasourceId, batch);
+			for (Document document : getDocumentsOnlyByFilter(filter, batch.size() + 5)) {
+				Object name = document.getMetadata().get(DocumentMetadataConstant.NAME);
+				if (name != null) {
+					storedTableNames.add(name.toString());
+				}
+			}
+			if (!storedTableNames.containsAll(batch)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	@Override
