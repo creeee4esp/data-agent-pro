@@ -1,6 +1,6 @@
 # 导入本地测试数据（给 AI 助手的操作指南）
 
-本文写给帮用户搭环境的 AI 编程助手（Kiro、Claude Code、Cursor 等）。用户拿到仓库后，可以直接对助手说"按 `docs/AGENT_SEED_TEST_DATA.md` 帮我导入测试数据"。
+本文写给帮用户搭环境的 AI 编程助手。用户拿到仓库后，可以直接对助手说"按 `docs/AGENT_SEED_TEST_DATA.md` 帮我导入测试数据"。
 
 完成后的状态：
 
@@ -105,7 +105,7 @@ Start-Process cmd.exe -ArgumentList "/c","java -jar data-agent-management\target
 
 没有缓存也能导入，只是要用 Ollama 现算全部向量（见第 6 步的耗时表）。
 
-**缓存从哪来**：向量缓存不在仓库里（在 `.gitignore` 的 `target/` 下），需要用户从仓库作者那里拿到压缩包，或者用户自己之前跑评测时已经生成过。确认目录结构为：
+**缓存从哪来**：向量缓存不在仓库里，也不公开发布。只有用户自己之前跑过评测（或导入过）时才有，位于 `target/` 下。先问用户有没有；没有就跳过本节，直接做第 6 步。有的话确认目录结构为：
 
 ```
 <缓存根目录>/qwen3-embedding_0.6b/<两位十六进制>/<64 位十六进制>.bin

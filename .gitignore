@@ -59,6 +59,8 @@ modified_mcp_config.json
 .idea/LocalCodeIndex/
 
 uploads/*
+# 后端保存的上传文件（从 data-agent-management 目录启动时在这里）
+/data-agent-management/uploads/
 /vectorstore/
 /data-agent-management/vectorstore/
 .java-version
