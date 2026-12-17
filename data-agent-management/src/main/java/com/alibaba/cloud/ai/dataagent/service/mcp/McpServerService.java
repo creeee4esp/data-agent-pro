@@ -21,6 +21,7 @@ import com.alibaba.cloud.ai.dataagent.service.graph.GraphService;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 import lombok.AllArgsConstructor;
+import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.JournalTools;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
@@ -42,7 +43,8 @@ public class McpServerService {
 			@JsonPropertyDescription("按关键词搜索智能体名称或描述") String keyword) {
 	}
 
-	@Tool(description = "查询智能体列表，支持按状态和关键词过滤。可以根据智能体的状态（如已发布PUBLISHED、草稿DRAFT等）进行过滤，也可以通过关键词搜索智能体的名称、描述或标签。返回按创建时间降序排列的智能体列表。")
+	@Tool(resultConverter = JournalTools.ResultConverter.class,
+			description = "查询智能体列表，支持按状态和关键词过滤。可以根据智能体的状态（如已发布PUBLISHED、草稿DRAFT等）进行过滤，也可以通过关键词搜索智能体的名称、描述或标签。返回按创建时间降序排列的智能体列表。")
 	public List<Agent> listAgentsToolCallback(AgentListRequest agentListRequest) {
 		return agentMapper.findByConditions(agentListRequest.status(), agentListRequest.keyword());
 	}
@@ -52,7 +54,8 @@ public class McpServerService {
 			@JsonPropertyDescription("智能体ID，用于指定使用哪个智能体进行NL2SQL转换") String agentId) {
 	}
 
-	@Tool(description = "将自然语言查询转换为SQL语句。使用指定的智能体将用户的自然语言查询描述转换为可执行的SQL语句，支持复杂的数据查询需求。")
+	@Tool(resultConverter = JournalTools.ResultConverter.class,
+			description = "将自然语言查询转换为SQL语句。使用指定的智能体将用户的自然语言查询描述转换为可执行的SQL语句，支持复杂的数据查询需求。")
 	public String nl2SqlToolCallback(Nl2SqlRequest nl2SqlRequest) throws GraphRunnerException {
 		Assert.hasText(nl2SqlRequest.agentId(), "AgentId cannot be empty");
 		Assert.hasText(nl2SqlRequest.naturalQuery(), "Natural query cannot be empty");

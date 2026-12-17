@@ -59,6 +59,7 @@ export default defineNuxtConfig({
 	},
 	//全局关闭ssr
 	ssr: false,
+	runtimeConfig: { public: { runObservability: true } },
 	// /路由重定向到/create-agent
 	routeRules: {
 		'/': { redirect: '/agent/new' },

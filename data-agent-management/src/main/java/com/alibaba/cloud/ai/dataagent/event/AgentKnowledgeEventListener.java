@@ -15,6 +15,9 @@
  */
 package com.alibaba.cloud.ai.dataagent.event;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.ModelCallSource;
+import io.opentelemetry.context.Scope;
+
 import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
@@ -53,7 +56,7 @@ public class AgentKnowledgeEventListener {
 			return;
 		}
 
-		try {
+		try (Scope ignored = ModelCallSource.OFFLINE_INDEXING.open()) {
 			// 2. 更新状态为 PROCESSING
 			updateStatus(knowledge, EmbeddingStatus.PROCESSING, null);
 

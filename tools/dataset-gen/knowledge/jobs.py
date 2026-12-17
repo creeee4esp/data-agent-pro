@@ -26,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from gen.local_data import metadata
 from gen import layer_rules
 from .facts import Facts, layer_of
 
@@ -417,7 +418,7 @@ class JobBuilder:
             events.append({"类型": "计划下线临时表 / 个人副本 / 测试表", "表": n})
         # 3. 备份表列名与正表不一致
         renames = [x for x in __import__("json").loads(
-            (Path(__file__).resolve().parent.parent / "out" / "s2-large" / "degrade_log.json").read_text(
+            (metadata("s2-large") / "degrade_log.json").read_text(
                 encoding="utf-8"))["renames"]]
         for x in r.sample(sorted(renames), 15):
             tbl, rest = x.split(".", 1)

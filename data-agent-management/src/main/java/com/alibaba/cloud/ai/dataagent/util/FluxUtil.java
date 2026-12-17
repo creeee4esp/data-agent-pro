@@ -16,11 +16,14 @@
 package com.alibaba.cloud.ai.dataagent.util;
 
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties.UsageMode;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.graph.GraphResponse;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
+import io.opentelemetry.context.Context;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -30,6 +33,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TRACE_THREAD_ID;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.TRACE_USAGE_VERSION;
 
 /**
  * @author vlsmb
@@ -137,15 +141,22 @@ public final class FluxUtil {
 			Flux<ChatResponse> sourceFlux, Supplier<Map<String, Object>> resultSupplier) {
 		Object threadId = state.value(TRACE_THREAD_ID).orElse(null);
 
+		if (UsageMode.LEGACY.version.equals(state.value(TRACE_USAGE_VERSION, UsageMode.LEGACY.version))) {
+			sourceFlux = sourceFlux.doOnNext(response -> extractAndAccumulateTokens(threadId, response));
+		}
 		Flux<GraphResponse<StreamingOutput>> streamingFlux = sourceFlux
-			.doOnNext(response -> extractAndAccumulateTokens(threadId, response))
 			.filter(response -> response != null && response.getResult() != null
 					&& response.getResult().getOutput() != null)
 			.map(response -> GraphResponse.of(new StreamingOutput<>(response.getResult().getOutput(), response,
 					nodeName, "", state, OutputType.from(true, nodeName))));
 
-		return streamingFlux.concatWith(Mono.fromSupplier(() -> GraphResponse.done(resultSupplier.get())))
-			.onErrorResume(error -> Flux.just(GraphResponse.error(error)));
+		// 查询重写结束后的 resultSupplier 会提交混合检索。按本次订阅取节点，只在回调执行期间恢复。
+		Mono<GraphResponse<StreamingOutput>> done = Mono.deferContextual(view -> {
+			Context node = view.getOrDefault(NodeTracingLifecycleListener.REACTOR_CONTEXT_KEY, null);
+			Supplier<Map<String, Object>> result = node == null ? resultSupplier : node.wrapSupplier(resultSupplier);
+			return Mono.fromSupplier(() -> GraphResponse.done(result.get()));
+		});
+		return streamingFlux.concatWith(done).onErrorResume(error -> Flux.just(GraphResponse.error(error)));
 	}
 
 	/**

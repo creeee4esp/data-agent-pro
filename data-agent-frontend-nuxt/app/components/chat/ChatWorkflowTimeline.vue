@@ -40,6 +40,19 @@
 			</v-btn>
 		</div>
 
+		<div v-if="enabled && recorded" class="d-flex flex-wrap ga-2 align-center mb-2">
+			<v-btn
+				variant="text" size="small" color="primary" prepend-icon="mdi-history"
+				:title="recorded.runId"
+				:to="{ path: '/agent-runs/' + recorded.runId, query: { agentId: recorded.agentId } }"
+			>
+				查看运行记录 · {{ recorded.runId?.slice(0, 8) }}
+			</v-btn>
+			<v-btn v-if="completed" variant="text" size="small" :loading="fetching" @click="showMetrics">
+				节点用量
+			</v-btn>
+			<span v-if="archiveError" class="text-caption">{{ archiveError }}</span>
+		</div>
 		<v-timeline density="compact" side="end" truncate-line="both">
 			<v-timeline-item
 				v-for="step in timelineSteps"
@@ -52,10 +65,13 @@
 				<div class="step-header" @click="toggleStep(step)">
 					<div class="step-header-left">
 						<span class="step-label">{{ step.label }}</span>
-						<span v-if="step.status === 'active'" class="step-badge active">
+						<span v-if="measures[step.stepId]" class="text-caption text-medium-emphasis">
+							{{ measures[step.stepId] }}
+						</span>
+						<span v-if="!measures[step.stepId] && step.status === 'active'" class="step-badge active">
 							<span class="badge-dot" />进行中
 						</span>
-						<span v-else-if="step.status === 'done'" class="step-badge done"
+						<span v-else-if="!measures[step.stepId] && step.status === 'done'" class="step-badge done"
 							>完成</span
 						>
 					</div>
@@ -114,6 +130,7 @@
 </template>
 
 <script setup lang="ts">
+import { useRunArchive } from '~/composables/useRunArchive';
 import DOMPurify from 'dompurify';
 import { useEchartsRenderer } from '~/composables/useEchartsRenderer';
 import { hljs } from '~/utils/markdown/markdown-plugin-highlight';
@@ -126,6 +143,10 @@ import {
 	segmentWorkflowContent,
 } from '~/utils/workflowTimeline';
 
+import { duration, numberText } from '~/utils/runArchive';
+import { failureMessage } from '~/services/agentRuns';
+import { statuses } from '~/types/agent-run';
+
 const store = useChatStore();
 
 const props = withDefaults(
@@ -137,6 +158,48 @@ const props = withDefaults(
 		completed: false,
 	},
 );
+
+const { enabled, client } = useRunArchive();
+const recorded = computed(() => {
+	if (!enabled) return;
+	const first = props.nodeBlocks.find(block => block[0]?.runId)?.[0];
+	// 不把另一次运行或没有归档标识的旧消息算到当前节点。
+	if (!first || props.nodeBlocks.some(([item]) => item?.nodeName && item.runId !== first.runId)) return;
+	return first;
+});
+const fetching = ref(false);
+const archiveError = ref('');
+const measures = ref<Record<string, string>>({});
+watch(() => recorded.value?.runId, () => {
+	measures.value = {};
+	archiveError.value = '';
+});
+
+async function showMetrics() {
+	const id = recorded.value?.runId;
+	if (!id) return;
+	fetching.value = true;
+	try {
+		const [tree, totals] = await Promise.all([client.tree(id), client.nodes(id)]);
+		if (id !== recorded.value?.runId) return;
+		for (const step of timelineSteps.value) {
+			const matches = tree.rows.filter(({ kind, start }) => kind === 'node'
+				&& start.node?.nodeName === step.nodeName && start.node.attempt === step.attempt);
+			const row = matches[0];
+			if (matches.length !== 1 || !row?.start.node) continue;
+			const nodeId = row.start.node.nodeExecutionId;
+			const usage = totals.find(item => item.key.endsWith('/' + nodeId));
+			const state = (row.end || row.start).status;
+			measures.value[step.stepId] = [statuses[state] || state, duration(row.end?.durationNs),
+				numberText(usage?.total) + ' Token' + (usage?.missingUsage ? '（部分）' : '')].join(' · ');
+		}
+		archiveError.value = Object.keys(measures.value).length ? '' : '没有唯一匹配的节点记录';
+	} catch (e) {
+		if (id === recorded.value?.runId) archiveError.value = failureMessage(e);
+	} finally {
+		fetching.value = false;
+	}
+}
 
 const expandedSteps = ref<Record<string, boolean>>({});
 

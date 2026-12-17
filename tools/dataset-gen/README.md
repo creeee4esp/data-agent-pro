@@ -117,7 +117,9 @@ questions: 72/72 ok
 python -m unittest discover -s tests
 ```
 
-## 输出文件（`out/<档位>/`，不进 git）
+## 输出文件（`<data-root>/dataset-gen/out/<档位>/`，不进 Git）
+
+[目录和命令对照](../../docs/extension/guides/local-data-and-benchmarks.md)。下表的 out 相对外部 dataset-gen 目录。隔离空库专用入口为 `gen.py --isolated-m0`，使用 config/isolated_m0.yaml。普通 --config 或 build_all.py 仍可能重建库，不可代替隔离入口。
 
 | 文件 | 内容 |
 |---|---|
@@ -163,7 +165,7 @@ python -m unittest discover -s tests
 ```
 
 - 只需要传 `-Dbenchmark.schema`，连接串由程序拼出。**不要在 Windows 命令行传带 `&` 的 JDBC URL**：`mvnw.cmd` 会把 `&` 当成命令分隔符，后面的参数全部丢失。
-- 报告在 `data-agent-management/target/schema-benchmark/`；参数说明见 `BenchmarkConfig`。
+- 报告在 `<data-root>/benchmark-results/schema-benchmark/`；参数说明见 `BenchmarkConfig`。
 - large 档首次初始化较慢（3,000+ 张表、约 2.4 万个 schema 文档逐条写入内存向量库），可放在后台运行；Embedding 结果有本地缓存，第二次起明显加快。
 
 ## 常见问题

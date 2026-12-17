@@ -20,12 +20,13 @@ import argparse
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+
+from gen.local_data import data_root
 
 from .llm import FatalLlmError, LlmClient
 
-HERE = Path(__file__).resolve().parent
-ABATCHES = HERE / "work" / "abatches"
+LOCAL = data_root() / "dataset-gen/knowledge"
+ABATCHES = LOCAL / "work/abatches"
 
 
 def pending_jobs():
@@ -33,7 +34,7 @@ def pending_jobs():
     for f in sorted(ABATCHES.glob("a0*.json")):
         batch = json.loads(f.read_text(encoding="utf-8"))
         rules = batch["rules"]
-        jobs += [j for j in batch["jobs"] if not (HERE / j["file"]).exists()]
+        jobs += [j for j in batch["jobs"] if not (LOCAL / j["file"]).exists()]
     return rules, jobs
 
 
@@ -44,7 +45,7 @@ def judge(llm, rules, job):
         m = re.search(r"\{[^{}]*\"keep\"\s*:\s*(true|false)[^{}]*\}", raw)
         if m:
             keep = m.group(1) == "true"
-            (HERE / job["file"]).write_text(json.dumps({"keep": keep}), encoding="utf-8")
+            (LOCAL / job["file"]).write_text(json.dumps({"keep": keep}), encoding="utf-8")
             return keep
         messages = messages + [{"role": "assistant", "content": raw},
                                {"role": "user", "content": "只输出 {\"keep\": true} 或 {\"keep\": false}。"}]
@@ -57,7 +58,7 @@ def main():
     args = ap.parse_args()
     rules, jobs = pending_jobs()
     print(f"pending {len(jobs)}", flush=True)
-    llm = LlmClient(HERE / ".llm-cache")
+    llm = LlmClient(data_root() / "cache/knowledge")
     keep = fail = 0
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(judge, llm, rules, j): j for j in jobs}

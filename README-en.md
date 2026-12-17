@@ -33,6 +33,8 @@
 
 <br/>
 
+[Local data, archive compatibility and benchmark entry points](docs/extension/guides/local-data-and-benchmarks.md)
+
 ## Introduction
 
 **DataAgent** is an enterprise-grade intelligent data analysis Agent built on **Spring AI Alibaba Graph**. It goes beyond traditional Text-to-SQL tools, evolving into an AI-powered data analyst capable of executing **Python deep analysis** and generating **multi-dimensional chart reports**.

@@ -23,6 +23,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from gen.local_data import data_root, dataset_output, existing, metadata
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -32,9 +34,10 @@ plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei"]
 plt.rcParams["axes.unicode_minus"] = False
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "out" / "s2-report"
+OUT = dataset_output("out/s2-report")
 TIERS = [("small", "enterprise_dw_s"), ("medium", "enterprise_dw_m"), ("large", "enterprise_dw_l")]
-BENCH = HERE.parent.parent / "data-agent-management" / "target" / "schema-benchmark"
+BENCH = existing(data_root() / "benchmark-results/schema-benchmark",
+                 HERE.parent.parent / "data-agent-management/target/schema-benchmark")
 
 
 def kind_of(name, group):
@@ -70,7 +73,7 @@ def main():
     md = ["# S2 数据集统计", ""]
     tier_stats, kinds = {}, {}
     for tier, _ in TIERS:
-        base = HERE / "out" / f"s2-{tier}"
+        base = metadata(f"s2-{tier}")
         v = json.loads((base / "validate_report.json").read_text(encoding="utf-8"))
         meta = json.loads((base / "clean_metadata.json").read_text(encoding="utf-8"))
         tier_stats[tier] = v

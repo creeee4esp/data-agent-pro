@@ -15,6 +15,10 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.chat;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.ModelCallSource;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import io.opentelemetry.context.Context;
+
 import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import lombok.RequiredArgsConstructor;
@@ -58,7 +62,8 @@ public class SessionTitleService {
 		if (!runningTasks.add(sessionId)) {
 			return;
 		}
-		CompletableFuture.runAsync(() -> generateAndPersist(sessionId, userMessage), executorService)
+		Context background = ModelCallSource.SESSION_TITLE.backgroundContext();
+		CompletableFuture.runAsync(background.wrap(() -> generateAndPersist(sessionId, userMessage)), executorService)
 			.whenComplete((unused, throwable) -> runningTasks.remove(sessionId));
 	}
 
@@ -116,7 +121,9 @@ public class SessionTitleService {
 					</user_message>
 					""".formatted(userMessage);
 			Flux<String> responseFlux = llmService.toStringFlux(llmService.call(systemPrompt, userPrompt));
-			return responseFlux.collect(StringBuilder::new, StringBuilder::append)
+			Context background = Context.current();
+			return responseFlux.contextWrite(ctx -> ctx.put(NodeTracingLifecycleListener.REACTOR_CONTEXT_KEY, background))
+				.collect(StringBuilder::new, StringBuilder::append)
 				.map(StringBuilder::toString)
 				.block(Duration.ofSeconds(15));
 		}

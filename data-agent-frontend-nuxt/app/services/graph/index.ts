@@ -48,6 +48,8 @@ export interface GraphNodeResponse {
   agentId: string;
   /** 线程 ID */
   threadId: string;
+  /** 仅已开启运行采集的新事件提供归档标识。 */
+  runId?: string;
   /** 事件语义；历史消息可能不存在 */
   eventType?: GraphEventType;
   /** 单次节点执行 ID；历史消息可能不存在 */

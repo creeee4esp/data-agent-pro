@@ -29,7 +29,12 @@ import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.DynamicModelFactory;
+import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.SynchronousObservedApi;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.retry.support.RetryTemplate;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaServiceImpl;
 import com.alibaba.cloud.ai.dataagent.service.schema.TableMetadataService;
@@ -66,6 +71,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -104,7 +110,7 @@ public class BenchmarkEnvironment implements AutoCloseable {
 
 	/** 对话模型（agentic 补全用）；未配置 benchmark.chat.model 时调用会抛异常，补全退回热启动。 */
 	@Getter
-	private final AiModelRegistry aiModelRegistry;
+	private AiModelRegistry aiModelRegistry;
 
 	/** 被评测数据库的连接配置。 */
 	private final DbConfigBO dbConfig;
@@ -115,7 +121,7 @@ public class BenchmarkEnvironment implements AutoCloseable {
 
 	/** 带缓存的对话模型，用于统计调用次数和 token；未配置时为 {@code null}。 */
 	@Getter
-	private final CachingChatModel chatModel;
+	private CachingChatModel chatModel;
 
 	@Getter
 	private final DataAgentProperties properties;
@@ -132,8 +138,18 @@ public class BenchmarkEnvironment implements AutoCloseable {
 	@Getter
 	private long initEmbeddingCalls;
 
-	private BenchmarkEnvironment(BenchmarkConfig config) {
+	private final DynamicModelFactory modelFactory;
+
+	@Getter
+	private PilotRequestBudget pilotBudget;
+
+	private final boolean localPilotEmbedding;
+
+	BenchmarkEnvironment(BenchmarkConfig config, BenchmarkUsageMeter meter, String embeddingKey) {
+		localPilotEmbedding = meter != null && "qwen3-embedding:0.6b".equals(config.getEmbeddingModel())
+				&& "http://localhost:11434".equals(config.getEmbeddingBaseUrl()) && "simple".equals(config.getVectorStore());
 		this.properties = new DataAgentProperties();
+		this.modelFactory = meter == null ? new DynamicModelFactory() : meter.factory(properties);
 		if (!config.getCompletionTools().isEmpty()) {
 			properties.getSchemaLinking()
 				.setCompletionTools(new ArrayList<>(Arrays.asList(config.getCompletionTools().split("\\s*,\\s*"))));
@@ -145,12 +161,14 @@ public class BenchmarkEnvironment implements AutoCloseable {
 		modelConfig.setProvider("custom");
 		modelConfig.setBaseUrl(config.getEmbeddingBaseUrl());
 		modelConfig.setModelName(config.getEmbeddingModel());
-		EmbeddingModel remote = new DynamicModelFactory().createEmbeddingModel(modelConfig);
+		modelConfig.setApiKey(embeddingKey);
+		EmbeddingModel remote = modelFactory.createEmbeddingModel(modelConfig);
 		this.embeddingModel = new CachingEmbeddingModel(remote, config.getEmbeddingModel(),
-				FileEmbeddingCacheStore.forModel(config.getEmbeddingCacheDir(), config.getEmbeddingModel()));
+				meter == null ? FileEmbeddingCacheStore.forModel(config.getEmbeddingCacheDir(), config.getEmbeddingModel())
+						: BenchmarkUsageMeter.NO_CACHE);
 
 		// 1b. 对话模型：与生产相同，由 DynamicModelFactory 创建；手工装配，不依赖业务库里的模型配置
-		this.chatModel = chatModel(config);
+		this.chatModel = chatModel(config, meter != null, modelFactory);
 		this.aiModelRegistry = chatModelRegistry(chatModel);
 
 		this.executor = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()));
@@ -215,27 +233,86 @@ public class BenchmarkEnvironment implements AutoCloseable {
 				new DynamicFilterService(null, null), properties, vectorStoreService);
 	}
 
-	/**
-	 * 装配并初始化：列出 schema 下的全部表，走生产初始化路径写入向量库。
-	 * @throws IllegalStateException 数据库不可达，或初始化失败
-	 */
-	/** 未配置 benchmark.chat.model 时为 {@code null}。 */
-	private static CachingChatModel chatModel(BenchmarkConfig config) {
+	// 同一组 Chat 对照共享已初始化的向量索引。每个候选重建客户端及其计数器。
+	void selectComparisonChat(BenchmarkConfig config) {
+		if (pilotBudget != null) {
+			throw new IllegalStateException("Cannot replace guarded Schema ablation model");
+		}
+		this.chatModel = chatModel(config, true, modelFactory);
+		this.aiModelRegistry = chatModelRegistry(chatModel);
+	}
+
+	static CachingChatModel chatModel(BenchmarkConfig config, boolean bypass, DynamicModelFactory factory) {
+		return chatModel(config, bypass, factory, null, null);
+	}
+
+	void selectPilotChat(BenchmarkUsageMeter meter, PilotRequestBudget budget) {
+		if (budget == null || !budget.persistent() || pilotBudget != null || chatModel != null || !localPilotEmbedding) {
+			throw new IllegalStateException("Schema ablation requires a fresh guarded client");
+		}
+		var expected = SchemaAblationPilot.database(System.getenv());
+		if (!expected.getJdbcUrl().equals(dbConfig.getUrl()) || !expected.getSchemaName().equals(dbConfig.getSchema())
+				|| !expected.getDbUser().equals(dbConfig.getUsername())) {
+			throw new IllegalStateException("Unexpected Schema ablation datasource");
+		}
+		var config = BenchmarkConfig.from(Map.of("benchmark.chat.provider", "deepseek"), System.getenv());
+		var transport = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder()
+			.version(java.net.http.HttpClient.Version.HTTP_1_1)
+			.followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+			.connectTimeout(java.time.Duration.ofSeconds(20)).build());
+		transport.setReadTimeout(java.time.Duration.ofMinutes(3));
+		// 账本和 Spring AI 都要读取同一份响应，不能再次发起请求。
+		var rest = org.springframework.web.client.RestClient.builder()
+			.requestFactory(new org.springframework.http.client.BufferingClientHttpRequestFactory(transport));
+		chatModel = guardedChat(config, meter, budget, rest);
+		aiModelRegistry = chatModelRegistry(chatModel);
+		pilotBudget = budget;
+	}
+
+	static CachingChatModel guardedChat(BenchmarkConfig config, BenchmarkUsageMeter meter, PilotRequestBudget budget,
+			org.springframework.web.client.RestClient.Builder rest) {
+		if (!"deepseek".equals(config.getChatProvider()) || !BenchmarkConfig.DEEPSEEK_URL.equals(config.getChatBaseUrl())
+				|| !BenchmarkConfig.DEEPSEEK_PATH.equals(config.getChatCompletionsPath())
+				|| !BenchmarkConfig.DEEPSEEK_MODEL.equals(config.getChatModel())) {
+			throw new IllegalArgumentException("Schema ablation requires the verified DeepSeek profile");
+		}
+		var api = SynchronousObservedApi.create(rest.requestInterceptor(budget), meter.tracer(), config.getChatApiKey());
+		return chatModel(config, true, new DynamicModelFactory(), api, RetryTemplate.builder().maxAttempts(1).build());
+	}
+
+	private static CachingChatModel chatModel(BenchmarkConfig config, boolean bypass, DynamicModelFactory factory,
+			org.springframework.ai.openai.api.OpenAiApi guarded, RetryTemplate retry) {
 		if (config.getChatModel().isEmpty()) {
 			return null;
 		}
 		ModelConfigDTO chat = new ModelConfigDTO();
-		chat.setProvider("custom");
+		chat.setProvider(config.getChatProvider());
 		chat.setBaseUrl(config.getChatBaseUrl());
 		chat.setModelName(config.getChatModel());
 		chat.setApiKey(config.getChatApiKey());
 		chat.setCompletionsPath(config.getChatCompletionsPath().isEmpty() ? null : config.getChatCompletionsPath());
 		chat.setTemperature(0.0);
-		// 推理模型（如 deepseek-flash）的思考也计入输出 token，额度太小时回答会为空
+		// 保持原有 Benchmark 输出上限。
 		chat.setMaxTokens(16000);
 		String dirName = config.getChatModel().replaceAll("[^A-Za-z0-9._-]", "_");
-		return new CachingChatModel(new DynamicModelFactory().createChatModel(chat), config.getChatModel(),
-				config.getChatCacheDir().resolve(dirName), config.isChatCacheOnly());
+		String namespace = config.getChatProvider() + "|"
+				+ config.getChatBaseUrl().split("[?#]", 2)[0].replaceFirst("//[^/]*@", "//")
+				+ "|" + config.getChatCompletionsPath().split("[?#]", 2)[0] + "|" + config.getLinker();
+		var delegate = factory.createChatModel(chat);
+		if ("deepseek".equals(config.getChatProvider())) {
+			// 默认思考模式会忽略 temperature，且工具轮次需要回传 reasoning_content。
+			var model = (OpenAiChatModel) delegate;
+			var options = (OpenAiChatOptions) model.getDefaultOptions();
+			options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
+			var builder = model.mutate().defaultOptions(options);
+			if (guarded != null) {
+				builder.openAiApi(guarded).retryTemplate(retry);
+			}
+			delegate = builder.build();
+			namespace += "|thinking=disabled";
+		}
+		return new CachingChatModel(delegate, config.getChatModel(),
+				config.getChatCacheDir().resolve(dirName), config.isChatCacheOnly(), namespace, bypass);
 	}
 
 	/** 手工装配的 AiModelRegistry：只提供对话模型；未配置时调用会抛异常，补全退回热启动。 */
@@ -252,20 +329,30 @@ public class BenchmarkEnvironment implements AutoCloseable {
 		};
 	}
 
+	/** 列出 schema 下的全部表，走生产初始化路径写入向量库。 */
 	public static BenchmarkEnvironment initialize(BenchmarkConfig config) throws Exception {
+		return initialize(config, null, null);
+	}
+
+	static BenchmarkEnvironment initialize(BenchmarkConfig config, BenchmarkUsageMeter meter, String embeddingKey) throws Exception {
 		List<String> tables = listTables(config);
-		BenchmarkEnvironment env = new BenchmarkEnvironment(config);
+		BenchmarkEnvironment env = new BenchmarkEnvironment(config, meter, embeddingKey);
 		SchemaInitRequest request = new SchemaInitRequest();
 		request.setDbConfig(env.dbConfig);
 		request.setTables(tables);
 
 		long start = System.nanoTime();
-		Boolean ok = env.schemaService.schema(DATASOURCE_ID, request);
-		env.refreshIndex();
-		env.initMillis = (System.nanoTime() - start) / 1_000_000;
-		if (!Boolean.TRUE.equals(ok)) {
+		try {
+			Boolean ok = env.schemaService.schema(DATASOURCE_ID, request);
+			env.refreshIndex();
+			env.initMillis = (System.nanoTime() - start) / 1_000_000;
+			if (!Boolean.TRUE.equals(ok)) {
+				throw new IllegalStateException("Schema initialization returned " + ok);
+			}
+		}
+		catch (Exception e) {
 			env.close();
-			throw new IllegalStateException("Schema initialization returned " + ok);
+			throw e;
 		}
 		env.tableCount = tables.size();
 		env.initEmbeddingCalls = env.embeddingModel.getMissCount();
@@ -276,7 +363,7 @@ public class BenchmarkEnvironment implements AutoCloseable {
 	 * 只装配、不初始化 schema：向量库为空，供知识检索评测自己写入知识。
 	 */
 	public static BenchmarkEnvironment createEmpty(BenchmarkConfig config) {
-		return new BenchmarkEnvironment(config);
+		return new BenchmarkEnvironment(config, null, null);
 	}
 
 	/** ES 写入后立即刷新，使文档可检索；内存向量库什么也不做。 */

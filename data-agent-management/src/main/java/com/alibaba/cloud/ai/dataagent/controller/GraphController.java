@@ -93,13 +93,13 @@ public class GraphController {
 			.doOnCancel(() -> {
 				log.info("Client disconnected from stream, threadId: {}", request.getThreadId());
 				if (request.getThreadId() != null) {
-					graphService.stopStreamProcessing(request.getThreadId());
+					graphService.clientDisconnected(request.getThreadId(), sink);
 				}
 			})
 			.doOnError(e -> {
 				log.error("Error occurred during streaming, threadId: {}: ", request.getThreadId(), e);
 				if (request.getThreadId() != null) {
-					graphService.stopStreamProcessing(request.getThreadId());
+					graphService.clientDisconnected(request.getThreadId(), sink);
 				}
 			})
 			.doOnComplete(() -> log.info("Stream completed successfully, threadId: {}", request.getThreadId()));

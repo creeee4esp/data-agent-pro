@@ -156,6 +156,9 @@ class EndToEndBenchmarkIT {
 			run.put("chatMisses", chat == null ? 0 : chat.getMisses());
 			run.put("promptTokens", chat == null ? 0 : chat.getPromptTokens());
 			run.put("completionTokens", chat == null ? 0 : chat.getCompletionTokens());
+			if (chat != null) {
+				run.put("chatUsage", chat.usageSnapshot());
+			}
 			Path dir = write(config.getReportDir().resolveSibling("e2e-benchmark"), startedAt, config.getLabel(), run,
 					summary, rows);
 			log.info("End-to-end '{}' done: {} -> {}", config.getLabel(), summary.get("overall"), dir.toAbsolutePath());
@@ -163,7 +166,7 @@ class EndToEndBenchmarkIT {
 		}
 	}
 
-	private static Map<String, Object> runQuestion(BenchmarkQuestion q, SchemaLinker linker, BenchmarkEnvironment env,
+	static Map<String, Object> runQuestion(BenchmarkQuestion q, SchemaLinker linker, BenchmarkEnvironment env,
 			Nl2SqlService nl2Sql, DbConfigBO dbConfig, Accessor accessor, JoinPathEnricher enricher,
 			EvidenceRecallNode evidenceNode) {
 		Map<String, Object> row = new LinkedHashMap<>();
@@ -178,6 +181,8 @@ class EndToEndBenchmarkIT {
 				.canonicalQuery(q.getQuestion())
 				.evidence(q.getEvidence())
 				.build());
+			row.put("retrievalNanos", System.nanoTime() - start);
+			row.put("rankedTables", linked.getTableNames());
 			row.put("recallFullHit", coversAny(q, linked.getTableNames()));
 
 			// ①b 证据召回：题集自带的 evidence 在前，召回的知识在后
@@ -221,13 +226,14 @@ class EndToEndBenchmarkIT {
 					sql = generate(nl2Sql, q, evidence, selected[0], dbConfig, sql, error);
 				}
 				error = readOnlyViolation(sql);
+				row.put("sqlRejected", error != null);
 				if (error == null) {
 					try {
 						result = execute(accessor, dbConfig, sql);
 						error = result.getErrorMsg();
 					}
 					catch (Exception e) {
-						error = e.getMessage();
+						error = e.getMessage() == null || e.getMessage().isEmpty() ? e.getClass().getSimpleName() : e.getMessage();
 					}
 				}
 				if (error == null || error.isEmpty()) {
@@ -236,12 +242,13 @@ class EndToEndBenchmarkIT {
 				}
 				result = null;
 			}
+			row.put("taskNanos", System.nanoTime() - start);
 			row.put("sql", sql);
 			row.put("execError", error);
 
 			// ⑥ 比较
 			stage = error != null ? "execute" : "compare";
-			ResultComparator.Match match = error == null ? bestMatch(q, result, accessor, dbConfig)
+			ResultComparator.Match match = error == null ? bestMatch(q, result, accessor, dbConfig, row)
 					: new ResultComparator.Match(false, false, null);
 			boolean ex = match.relaxed;
 			row.put("ex", ex);
@@ -251,6 +258,10 @@ class EndToEndBenchmarkIT {
 			row.put("failStage", ex ? null : failStage(row, stage));
 		}
 		catch (RuntimeException e) {
+			row.putIfAbsent("taskNanos", System.nanoTime() - start);
+			if ("recall".equals(stage)) {
+				row.put("retrievalNanos", row.get("taskNanos"));
+			}
 			row.put("ex", false);
 			row.put("failStage", stage);
 			row.put("exception", e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -308,15 +319,20 @@ class EndToEndBenchmarkIT {
 
 	/** 与 gold 及每条 alt_sql 比较，取最好的结果：严格匹配优先，其次宽松匹配中列精确率最高的。 */
 	private static ResultComparator.Match bestMatch(BenchmarkQuestion q, ResultSetBO actual, Accessor accessor,
-			DbConfigBO dbConfig) {
+			DbConfigBO dbConfig, Map<String, Object> row) {
 		List<String> answers = new ArrayList<>();
 		answers.add(q.getGoldSql());
 		answers.addAll(q.getAltSqls());
 		ResultComparator.Match best = new ResultComparator.Match(false, false, null);
+		boolean compared = false;
 		for (String answer : answers) {
 			try {
-				ResultComparator.Match m = ResultComparator.compare(execute(accessor, dbConfig, answer), actual,
-						q.isOrderMatters());
+				var reference = execute(accessor, dbConfig, answer);
+				if (reference == null) {
+					continue;
+				}
+				ResultComparator.Match m = ResultComparator.compare(reference, actual, q.isOrderMatters());
+				compared = true;
 				if (m.strict) {
 					return m;
 				}
@@ -331,6 +347,9 @@ class EndToEndBenchmarkIT {
 				// 某档数据没有替代答案用到的表（例如只在 medium/large 存在的 DWS 表）
 				log.debug("Answer SQL failed for {}: {}", q.getId(), e.getMessage());
 			}
+		}
+		if (!compared) {
+			row.put("referenceUnavailable", true);
 		}
 		return best;
 	}

@@ -15,6 +15,9 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.nl2sql;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import io.opentelemetry.context.Context;
+
 import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
 import com.alibaba.cloud.ai.dataagent.dto.prompt.SemanticConsistencyDTO;
 import com.alibaba.cloud.ai.dataagent.dto.prompt.SemanticConsistencyOutputDTO;
@@ -166,7 +169,8 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 			else {
 				nextFlux = Flux.empty();
 			}
-			return nextFlux.doOnComplete(() -> {
+			// 选表结束时 JSON 修复可能在当前线程发起另一笔阻塞式模型调用。
+			Runnable complete = () -> {
 				if (!content.trim().isEmpty()) {
 					String jsonContent = MarkdownParserUtil.extractText(content);
 					List<String> tableList;
@@ -197,6 +201,10 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 					}
 				}
 				dtoConsumer.accept(schemaDTO);
+			};
+			return nextFlux.transformDeferredContextual((source, view) -> {
+				Context node = view.getOrDefault(NodeTracingLifecycleListener.REACTOR_CONTEXT_KEY, null);
+				return source.doOnComplete(node == null ? complete : node.wrap(complete));
 			});
 		}, flux -> flux.map(ChatResponseUtil::getText)
 			.collect(StringBuilder::new, StringBuilder::append)

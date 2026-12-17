@@ -26,11 +26,13 @@ import argparse
 import os
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import yaml
 
-from gen import core_data, core_ext, db, degrade, layer_derive, layer_rules, noise, noise_v2, validate
+from gen.local_data import dataset_output
+from gen import core_data, core_ext, db, degrade, layer_derive, layer_rules, noise, noise_v2, isolated_m0, validate
 
 STEPS = {
     "core": core_data.run,
@@ -77,34 +79,45 @@ def prepare_database(cfg):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--config")
+    source.add_argument("--isolated-m0", "--p5-m0", action="store_true", help="仅初始化预建的 隔离 m0 空库，固定执行全部步骤")
     parser.add_argument("--steps", help=f"逗号分隔，可选：{','.join(STEPS)}；默认全部")
     args = parser.parse_args()
 
     os.chdir(Path(__file__).resolve().parent)  # 配置中的相对路径以生成器目录为基准
+    if args.isolated_m0 and args.steps is not None:
+        parser.error("隔离 m0 不支持指定步骤")
+    if args.isolated_m0:
+        cfg = isolated_m0.load_config()
+        with isolated_m0.session(cfg) as conn:
+            return run_steps(cfg, conn, STEPS)
     cfg = load_config(Path(args.config))
     steps = args.steps.split(",") if args.steps else list(STEPS)
     unknown = set(steps) - set(STEPS)
     if unknown:
         parser.error(f"未知步骤：{unknown}")
 
+    output = dataset_output(cfg["out_dir"])
     if "core" in steps:
         prepare_database(cfg)
-    conn = db.connect(cfg)
+    with closing(db.connect(cfg)) as conn:
+        cfg["out_dir"] = str(output)
+        return run_steps(cfg, conn, steps)
+
+
+def run_steps(cfg, conn, steps):
     exit_code = 0
     timings = {}
-    try:
-        for name in STEPS:
-            if name not in steps:
-                continue
-            print(f"[{name}]")
-            t0 = time.perf_counter()
-            result = STEPS[name](cfg, conn)
-            timings[name] = round(time.perf_counter() - t0, 1)
-            if name == "validate":
-                exit_code = result
-    finally:
-        conn.close()
+    for name in STEPS:
+        if name not in steps:
+            continue
+        print(f"[{name}]")
+        t0 = time.perf_counter()
+        result = STEPS[name](cfg, conn)
+        timings[name] = round(time.perf_counter() - t0, 1)
+        if name == "validate":
+            exit_code = result
     print("timings(s):", timings, "total:", round(sum(timings.values()), 1))
     return exit_code
 

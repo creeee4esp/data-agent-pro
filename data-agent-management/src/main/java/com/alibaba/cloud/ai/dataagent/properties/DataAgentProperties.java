@@ -61,6 +61,56 @@ public class DataAgentProperties {
 	/** Schema 召回（schema linking）相关配置，前缀 spring.ai.alibaba.data-agent.schema-linking。 */
 	private SchemaLinking schemaLinking = new SchemaLinking();
 
+	private ModelObservability modelObservability = new ModelObservability();
+
+	private RunRecording runRecording = new RunRecording();
+
+	@Getter
+	@Setter
+	public static class RunRecording {
+
+		private boolean interactionsEnabled;
+
+		private boolean managed;
+
+		private boolean queryEnabled;
+
+		private int retentionDays = 90;
+
+		private long minFreeBytes = 536870912L;
+
+		private boolean enabled;
+
+		private String directory = LocalDataPaths.journal().toString();
+
+	}
+
+	@Getter
+	@Setter
+	public static class ModelObservability {
+
+		private boolean enabled = false;
+
+		/** 仅在模型观测开启时，额外记录 Schema 补全中的工具提议、执行和结果回传。 */
+		private boolean schemaToolsEnabled = false;
+
+		/** 启动时选定唯一的正式计量来源。 */
+		private UsageMode usageMode = UsageMode.LEGACY;
+
+	}
+
+	public enum UsageMode {
+
+		LEGACY("legacy-v1"), MODEL("model-v1");
+
+		public final String version;
+
+		UsageMode(String version) {
+			this.version = version;
+		}
+
+	}
+
 	/**
 	 * 多轮上下文的异步摘要，前缀 spring.ai.alibaba.data-agent.context-summary
 	 */
@@ -473,7 +523,7 @@ public class DataAgentProperties {
 		/**
 		 * SimpleVectorStore本地序列化文件地址
 		 */
-		private String filePath = "./vectorstore/vectorstore.json";
+		private String filePath = LocalDataPaths.root().resolve("vectorstore/vectorstore.json").toString();
 
 	}
 

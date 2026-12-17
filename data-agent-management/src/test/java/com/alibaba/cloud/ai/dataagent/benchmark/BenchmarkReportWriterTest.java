@@ -65,6 +65,10 @@ class BenchmarkReportWriterTest {
 		JsonNode json = new ObjectMapper().readTree(dir.resolve("report.json").toFile());
 
 		assertEquals("legacy", json.path("run").path("linkerName").asText());
+		var usage = json.path("run").path("chatUsage");
+		assertEquals(100, usage.path("replayInput").intValue());
+		assertEquals(10, usage.path("knownFreshInput").intValue());
+		assertEquals("incomplete", usage.path("costStatus").asText());
 		assertEquals("2026-10-15T15:30:00", json.path("run").path("startedAt").asText());
 		assertEquals(0.5, json.path("summary").path("overall").path("fullHitRate").path("2").asDouble(), 1e-9);
 		JsonNode q1 = json.path("questions").get(0);
@@ -82,6 +86,8 @@ class BenchmarkReportWriterTest {
 		// 列顺序：题数 | 全命中@1 | 全命中@2 | 召回率@1 | 召回率@2 | P50 | P95
 		assertTrue(md.contains("| 全部 | 2 | 0.0% | 50.0% | 25.0% | 50.0% | 10 | 30 |"), md);
 		assertTrue(md.contains("| metric | 1 |"), md);
+		assertTrue(md.contains("| 缓存重放等效输入 / 输出 | 100 / 20 |"), md);
+		assertTrue(md.contains("| 本轮新响应已知输入 / 输出 | 10 / 未知 |"), md);
 		// q2 在 K=2 没有全命中，出现在失败清单；q1 不出现
 		assertTrue(md.contains("- **q2** 召回率 0.0%"), md);
 		assertFalse(md.contains("- **q1**"), md);
@@ -143,6 +149,12 @@ class BenchmarkReportWriterTest {
 			.questionCount(2)
 			.ks(KS)
 			.embeddingModel("fake")
+			.chatModel("fixture")
+			.chatUsage(new BenchmarkRunInfo.ChatUsage(1, 100, 20, 10L, null, "incomplete"))
+			.chatCalls(2)
+			.chatMisses(1)
+			.promptTokens(110)
+			.completionTokens(20)
 			.tableTopK(10)
 			.tableSimilarityThreshold(0.2)
 			.build();

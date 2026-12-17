@@ -45,7 +45,7 @@ public class FileStorageProperties {
 	/**
 	 * 本地上传目录路径。
 	 */
-	private String path = "./uploads";
+	private String path = LocalDataPaths.root().resolve("uploads").toString();
 
 	/**
 	 * 对外暴露的访问前缀。

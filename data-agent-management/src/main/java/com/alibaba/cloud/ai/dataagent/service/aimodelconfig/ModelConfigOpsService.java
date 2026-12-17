@@ -15,6 +15,9 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.aimodelconfig;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.ModelCallSource;
+import io.opentelemetry.context.Scope;
+
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.converter.ModelConfigConverter;
 import com.alibaba.cloud.ai.dataagent.dto.ModelConfigDTO;
@@ -129,7 +132,7 @@ public class ModelConfigOpsService {
 	private void testConnection(ModelConfigDTO config) {
 		String modelType = config.getModelType();
 
-		try {
+		try (Scope ignored = ModelCallSource.ADMIN_CONNECTIVITY_TEST.open()) {
 			if (ModelType.CHAT.getCode().equalsIgnoreCase(modelType)) {
 				testChatModel(config);
 			}

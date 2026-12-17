@@ -16,6 +16,8 @@
 package com.alibaba.cloud.ai.dataagent.config;
 
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties.UsageMode;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -31,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -58,6 +61,20 @@ public class OpenTelemetryConfig {
 	private String secretKey;
 
 	private SdkTracerProvider tracerProvider;
+
+	// 在创建工厂和追踪服务时校验，不能先关闭旧统计再发现没有可用的模型观测通道。
+	public UsageMode usageMode(DataAgentProperties properties) {
+		var config = properties.getModelObservability();
+		if (config.getUsageMode() == null) {
+			throw new IllegalStateException("model-observability.usage-mode must be legacy or model");
+		}
+		if (config.getUsageMode() == UsageMode.MODEL && (!config.isEnabled() || !enabled || !StringUtils.hasText(host)
+				|| !StringUtils.hasText(publicKey) || !StringUtils.hasText(secretKey))) {
+			throw new IllegalStateException("usage-mode=model requires model-observability.enabled, "
+					+ "langfuse.enabled and Langfuse host, public key and secret key");
+		}
+		return config.getUsageMode();
+	}
 
 	@Bean
 	public OpenTelemetry openTelemetry() {

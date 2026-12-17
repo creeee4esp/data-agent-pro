@@ -23,6 +23,8 @@
   </p>
 </div>
 
+[本地运行数据、历史归档与评测入口](docs/extension/guides/local-data-and-benchmarks.md)
+
 ## 📖 项目简介
 
 **DataAgent ProMax** 是在 [Spring AI Alibaba DataAgent](https://github.com/spring-ai-alibaba/DataAgent) 基础上二次开发的企业数仓智能分析 Agent。上游已经提供了完整的 NL2SQL、Python 深度分析、报告生成和 MCP 能力；本仓库聚焦上游在**大规模 schema 场景**下的短板，补齐了三件事：
@@ -112,6 +114,8 @@ flowchart LR
 本仓库的主要改动集中在 `SchemaRecall`（`SchemaLinker` 策略切换）、`TableRelation`（JOIN 补全）、`EvidenceRecall`（知识检索与精排），以及离线初始化与评测链路。
 
 ## ⚡ 快速开始
+
+> **启动前检查网络可达范围。** 后端默认保存完整运行交互，并开放无认证的归档读取与导出。能访问后端或前端代理的人都能读取全部历史正文，包括问题、Prompt、SQL 和查询结果。请勿对不受信网络开放。升级后需重启后端并更新前端构建。进入「通用设置 → 运行观测」即可查看，无需填写凭据。关闭方法见[本地运行观测指南](docs/extension/guides/local-observability-guide.md)。
 
 ### 环境要求
 

@@ -187,7 +187,7 @@ public class AgentVectorStoreService {
 | `enable-hybrid-search` | 是否启用混合搜索（向量检索 + ES 关键词检索），仅在使用 Elasticsearch 时生效 | false |
 | `hybrid-search-timeout-ms` | 混合检索中每个检索分支的最大等待时间（毫秒） | 3000 |
 | `elasticsearch-min-score` | ES 关键词搜索的最小分数阈值，用于过滤相关性较低的文档 | 0.5 |
-| `file-path` | `SimpleVectorStore` 本地序列化文件地址（仅内存向量库使用） | `./vectorstore/vectorstore.json` |
+| `file-path` | `SimpleVectorStore` 本地序列化文件地址（仅内存向量库使用） | [`<data-root>/vectorstore/vectorstore.json`](extension/guides/local-data-and-benchmarks.md) |
 
 #### 向量库依赖扩展
 
@@ -470,7 +470,7 @@ export ELASTICSEARCH_URIS=http://127.0.0.1:9200
 | 配置项 | 说明 | 默认值 |
 |--------|------|--------|
 | `type` | 存储类型 (LOCAL/OSS) | LOCAL |
-| `path` | 本地上传目录路径 | ./uploads |
+| `path` | 本地上传目录路径 | [`<data-root>/uploads`](extension/guides/local-data-and-benchmarks.md) |
 | `url-prefix` | 对外暴露的访问前缀 | /uploads |
 | `image-size` | 图片大小上限 (字节) | 2097152 (2MB) |
 | `path-prefix` | 对象存储路径前缀 | "" |

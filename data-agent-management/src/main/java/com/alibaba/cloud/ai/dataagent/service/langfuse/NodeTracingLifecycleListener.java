@@ -15,15 +15,31 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.langfuse;
 
+import com.alibaba.cloud.ai.dataagent.config.OpenTelemetryConfig;
+import com.alibaba.cloud.ai.dataagent.service.run.RunJournal;
+import com.alibaba.cloud.ai.dataagent.service.run.NodeRecording;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties.UsageMode;
 import com.alibaba.cloud.ai.graph.GraphLifecycleListener;
+import com.alibaba.cloud.ai.graph.GraphResponse;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.alibaba.cloud.ai.graph.action.AsyncNodeAction;
+import com.alibaba.cloud.ai.graph.action.AsyncNodeActionWithConfig;
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
+import io.opentelemetry.context.Scope;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -31,7 +47,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * @author suke
@@ -42,6 +60,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 @Component
 public class NodeTracingLifecycleListener implements GraphLifecycleListener {
+
+	public static final Object REACTOR_CONTEXT_KEY = new Object();
+
+	private static final ContextKey<NodeIdentity> CURRENT_NODE = ContextKey.named("data-agent-node");
 
 	private static final AttributeKey<String> INPUT_VALUE = AttributeKey.stringKey("input.value");
 
@@ -75,6 +97,8 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 
 	private final LangfuseService langfuseService;
 
+	private final boolean associateModelCalls;
+
 	/** 每个 threadId 下未结束的节点 span 栈；用 Deque 为未来的并行/子图场景兜底 */
 	private final Map<String, Deque<ActiveNode>> activeNodes = new ConcurrentHashMap<>();
 
@@ -82,12 +106,53 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 	private final Map<String, AtomicInteger> attemptCounters = new ConcurrentHashMap<>();
 
 	public NodeTracingLifecycleListener(Tracer langfuseTracer, LangfuseService langfuseService) {
-		this.tracer = langfuseTracer;
-		this.langfuseService = langfuseService;
+		this(langfuseTracer, langfuseService, false);
 	}
 
-	/** 一次进行中的节点执行：它的 span 加上进入时的 output key 快照 */
-	private record ActiveNode(String nodeId, Span span, Map<String, Object> outputSnapshot) {
+	@Autowired
+	public NodeTracingLifecycleListener(Tracer langfuseTracer, LangfuseService langfuseService,
+			DataAgentProperties properties, OpenTelemetryConfig telemetry) {
+		this(langfuseTracer, langfuseService, properties.getModelObservability().isEnabled() && telemetry.isEnabled());
+	}
+
+	private NodeTracingLifecycleListener(Tracer tracer, LangfuseService langfuseService, boolean associateModelCalls) {
+		this.tracer = tracer;
+		this.langfuseService = langfuseService;
+		this.associateModelCalls = associateModelCalls;
+	}
+
+	private RunJournal journal;
+
+	@Autowired
+	public void configureJournal(RunJournal journal) {
+		this.journal = journal.enabled() ? journal : null;
+	}
+
+	public boolean isModelAssociationEnabled() {
+		return associateModelCalls;
+	}
+
+	public static Context currentNodeContext() {
+		Context current = Context.current();
+		NodeIdentity node = nodeIdentity(current);
+		return node != null && node.span().isRecording() ? current : null;
+	}
+
+	public record NodeIdentity(String nodeId, int attempt, Span span, NodeUsageSummary usage, String runId) {
+	}
+
+	public static NodeIdentity nodeIdentity(Context context) {
+		return context.get(CURRENT_NODE);
+	}
+
+	private record ActiveNode(String nodeId, int attempt, Span span, Map<String, Object> outputSnapshot, Context parent,
+			AtomicBoolean streaming, AtomicBoolean subscribed, NodeUsageSummary usage, String runId) {
+
+		Context context() {
+			var identity = new NodeIdentity(nodeId, attempt, span, usage, runId);
+			return ModelCallSource.AGENT_RUNTIME.attach(parent.with(span).with(CURRENT_NODE, identity));
+		}
+
 	}
 
 	@Override
@@ -97,34 +162,65 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			return;
 		}
 		Span rootSpan = langfuseService.getRootSpan(threadId);
-		if (rootSpan == null) {
-			// Langfuse 未启用，或本轮运行的根 span 已结束
+		Context enclosing = associateModelCalls ? currentNodeContext() : null;
+		Context parent;
+		if (enclosing != null && (rootSpan == null || rootSpan.getSpanContext()
+			.getTraceId()
+			.equals(Span.fromContext(enclosing).getSpanContext().getTraceId()))) {
+			parent = enclosing;
+		}
+		else if (rootSpan != null && (!associateModelCalls || rootSpan.isRecording())) {
+			parent = Context.current().with(rootSpan);
+		}
+		else {
 			return;
 		}
+		ActiveNode active = startNode(nodeId, state, threadId, parent, true);
+		if (associateModelCalls && active != null) {
+			config.context().put(contextKey(nodeId), active);
+		}
+	}
 
+	private ActiveNode startNode(String nodeId, Map<String, Object> state, String threadId, Context parent,
+			boolean collectLegacyTokens) {
 		Span span = null;
 		try {
 			int attempt = attemptCounters.computeIfAbsent(counterKey(threadId, nodeId), k -> new AtomicInteger())
 				.incrementAndGet();
 
-			span = tracer.spanBuilder(nodeId)
-				.setSpanKind(SpanKind.INTERNAL)
-				.setParent(io.opentelemetry.context.Context.current().with(rootSpan))
-				.startSpan();
+			span = tracer.spanBuilder(nodeId).setSpanKind(SpanKind.INTERNAL).setParent(parent).startSpan();
 
 			span.setAttribute(ATTR_NODE_ID, nodeId);
+			boolean model = langfuseService.usesModelUsage();
+			span.setAttribute(LangfuseService.USAGE_VERSION,
+					model ? UsageMode.MODEL.version : UsageMode.LEGACY.version);
 			span.setAttribute(ATTR_NODE_ATTEMPT, attempt);
 			span.setAttribute(INPUT_VALUE, render(NodeIoRegistry.extractInputs(nodeId, state)));
 
 			// 为失败判定拍快照：记录本次执行开始时各 output key 的值
 			Map<String, Object> snapshot = NodeIoRegistry.extractOutputs(nodeId, state);
 
-			// 该 attempt 专属的 token 累加器；FluxUtil 按 threadId 找到它并累加
-			LangfuseService.registerActiveAccumulator(threadId);
-
-			activeNodes.computeIfAbsent(threadId, k -> new ArrayDeque<>()).push(new ActiveNode(nodeId, span, snapshot));
-			// Ownership is now held by activeNodes and transferred to after/onError.
-			span = null;
+			ActiveNode active = new ActiveNode(nodeId, attempt, span, snapshot, parent, new AtomicBoolean(),
+					new AtomicBoolean(), model ? new NodeUsageSummary() : null, threadId);
+			AtomicBoolean registered = new AtomicBoolean();
+			activeNodes.compute(threadId, (key, stack) -> {
+				// 断开时根 Span 先于节点清理结束；已结束的父级不能再登记新执行。
+				if (associateModelCalls && !Span.fromContext(parent).isRecording()) {
+					return stack;
+				}
+				if (collectLegacyTokens && !model) {
+					LangfuseService.registerActiveAccumulator(threadId);
+				}
+				Deque<ActiveNode> nodes = stack == null ? new ArrayDeque<>() : stack;
+				nodes.push(active);
+				registered.set(true);
+				return nodes;
+			});
+			if (!registered.get()) {
+				endInterrupted(active, "Run ended before node execution started");
+				return null;
+			}
+			return active;
 		}
 		catch (Exception e) {
 			log.warn("Failed to start Langfuse span for node {}", nodeId, e);
@@ -136,21 +232,184 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 					log.warn("Failed to clean up partially started Langfuse span for node {}", nodeId, endException);
 				}
 			}
+			return null;
 		}
+	}
+
+	public AsyncNodeActionWithConfig traceAction(String nodeId, NodeAction action) {
+		if (!associateModelCalls && journal == null) {
+			return AsyncNodeActionWithConfig.of(AsyncNodeAction.node_async(action));
+		}
+		return AsyncNodeActionWithConfig.node_async((state, config) -> {
+			var execution = journal == null ? null : journal.lookup(config);
+			if (!associateModelCalls) {
+				return NodeRecording.apply(execution, nodeId, action, state);
+			}
+			ActiveNode active = configuredNode(config, nodeId);
+			if (active == null || !active.span().isRecording()) {
+				// MCP 的同步 Graph 调用可以没有 Langfuse 根 Span，仍有明确的在线业务来源。
+				try (Scope ignored = ModelCallSource.AGENT_RUNTIME.open()) {
+					return wrapOutput(null, state.data(), config,
+							NodeRecording.apply(execution, nodeId, action, state));
+				}
+			}
+			try (Scope ignored = active.context().makeCurrent()) {
+				return wrapOutput(active, state.data(), config, NodeRecording.apply(execution, nodeId, action, state));
+			}
+			catch (Exception error) {
+				// 并行执行器可能在 Future 失败时只通知 after。
+				onError(nodeId, state.data(), error, config);
+				throw error;
+			}
+		});
+	}
+
+	private Map<String, Object> wrapOutput(ActiveNode active, Map<String, Object> state, RunnableConfig config,
+			Map<String, Object> result) {
+		// Graph 1.1.2.2 只识别结果 Map 的第一个 Flux；沿用这个订阅入口及 Map 的迭代顺序。
+		var publisher = result.entrySet().stream().filter(entry -> entry.getValue() instanceof Flux<?>).findFirst();
+		if (publisher.isEmpty()) {
+			publisher = result.entrySet().stream().filter(entry -> entry.getValue() instanceof Mono<?>).findFirst();
+		}
+		if (publisher.isEmpty()) {
+			return result;
+		}
+		var entry = publisher.get();
+		var wrapped = new LinkedHashMap<>(result);
+		if (active == null) {
+			Context runtime = Context.current();
+			wrapped.put(entry.getKey(),
+					entry.getValue() instanceof Mono<?> mono
+							? mono.contextWrite(ctx -> ctx.put(REACTOR_CONTEXT_KEY, runtime))
+							: ((Flux<?>) entry.getValue()).contextWrite(ctx -> ctx.put(REACTOR_CONTEXT_KEY, runtime)));
+			return wrapped;
+		}
+		var initialState = new LinkedHashMap<>(state);
+		result.forEach((key, value) -> {
+			if (!(value instanceof Flux<?>) && !(value instanceof Mono<?>)) {
+				initialState.put(key, value);
+			}
+		});
+		active.streaming().set(true);
+		var source = entry.getValue() instanceof Mono<?> mono ? mono.flux() : (Flux<?>) entry.getValue();
+		wrapped.put(entry.getKey(), observePublisher(active, initialState, config, source));
+		return wrapped;
+	}
+
+	private <T> Flux<T> observePublisher(ActiveNode initial, Map<String, Object> state, RunnableConfig config,
+			Flux<T> source) {
+		String threadId = threadId(config);
+		return Flux.defer(() -> {
+			boolean first = !initial.subscribed().getAndSet(true);
+			ActiveNode node = first ? initial : Span.fromContext(initial.parent()).isRecording()
+					? startNode(initial.nodeId(), state, threadId, initial.parent(), false) : null;
+			if (node == null || !node.span().isRecording()) {
+				return source;
+			}
+			var terminal = new StreamOutcome(state);
+			return source.doOnNext(terminal::accept)
+				.doOnComplete(() -> finishPublisher(config, threadId, node, terminal, first, false))
+				.doOnError(error -> {
+					terminal.error = error;
+					finishPublisher(config, threadId, node, terminal, first, false);
+				})
+				.doFinally(signal -> {
+					if (signal == SignalType.CANCEL) {
+						finishPublisher(config, threadId, node, terminal, first, true);
+					}
+				})
+				.contextWrite(context -> context.put(REACTOR_CONTEXT_KEY, node.context()));
+		});
+	}
+
+	private void finishPublisher(RunnableConfig config, String threadId, ActiveNode node, StreamOutcome outcome,
+			boolean first, boolean cancelled) {
+		if (removeActiveNode(threadId, node) == null) {
+			return;
+		}
+		if (first) {
+			config.context().remove(contextKey(node.nodeId()), node);
+		}
+		if (outcome.error != null) {
+			recordError(node, outcome.state, outcome.error, threadId, first);
+		}
+		else if (cancelled && !outcome.done) {
+			endInterrupted(node, "Client disconnected before node completed");
+		}
+		else if (!outcome.emitted) {
+			recordError(node, outcome.state, null, threadId, first);
+		}
+		else {
+			recordSuccess(node, outcome.state, threadId, first);
+		}
+	}
+
+	private static final class StreamOutcome {
+
+		private final Map<String, Object> state;
+
+		private volatile Throwable error;
+
+		private volatile boolean done;
+
+		private boolean emitted;
+
+		private StreamOutcome(Map<String, Object> state) {
+			this.state = new LinkedHashMap<>(state);
+		}
+
+		private void accept(Object value) {
+			this.emitted = true;
+			if (value instanceof GraphResponse<?> response) {
+				var output = response.getOutput();
+				if (output != null && output.isCompletedExceptionally()) {
+					this.error = output.handle((result, failure) -> failure).getNow(null);
+				}
+				else if (response.isDone()) {
+					if (response.resultValue().orElse(null) instanceof Map<?, ?> updates) {
+						updates.forEach((key, result) -> {
+							if (key instanceof String name) {
+								this.state.put(name, result);
+							}
+						});
+					}
+					this.done = true;
+				}
+			}
+		}
+
 	}
 
 	@Override
 	public void after(String nodeId, Map<String, Object> state, RunnableConfig config, Long curTime) {
+		if (journal != null && config != null) {
+			var execution = journal.lookup(config);
+			if (execution != null)
+				execution.merged(nodeId, state);
+		}
 		String threadId = threadId(config);
-		ActiveNode active = popActiveNode(threadId, nodeId);
+		ActiveNode active = associateModelCalls ? configuredNode(config, nodeId) : popActiveNode(threadId, nodeId);
+		if (associateModelCalls && active != null) {
+			if (active.streaming().get()) {
+				// 并行分支回调可能只表示已返回 Publisher。
+				return;
+			}
+			active = takeConfiguredNode(config, threadId, nodeId);
+		}
 		if (active == null) {
 			return;
 		}
+		recordSuccess(active, state, threadId, true);
+	}
 
+	private void recordSuccess(ActiveNode active, Map<String, Object> state, String threadId,
+			boolean collectLegacyTokens) {
 		try {
-			Map<String, Object> outputs = NodeIoRegistry.extractOutputs(nodeId, state);
+			Map<String, Object> outputs = NodeIoRegistry.extractOutputs(active.nodeId(), state);
 			active.span().setAttribute(OUTPUT_VALUE, render(outputs));
-			applyNodeTokens(active.span(), threadId);
+			if (collectLegacyTokens && active.usage() == null) {
+				applyNodeTokens(active.span(), threadId);
+			}
 
 			if (producedNewOutput(active.outputSnapshot(), outputs)) {
 				active.span().setStatus(StatusCode.OK);
@@ -163,24 +422,31 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			}
 		}
 		catch (Exception e) {
-			log.warn("Failed to finish Langfuse span for node {}", nodeId, e);
+			log.warn("Failed to finish Langfuse span for node {}", active.nodeId(), e);
 		}
 		finally {
-			active.span().end();
+			endSpan(active);
 		}
 	}
 
 	@Override
 	public void onError(String nodeId, Map<String, Object> state, Throwable ex, RunnableConfig config) {
 		String threadId = threadId(config);
-		ActiveNode active = popActiveNode(threadId, nodeId);
+		ActiveNode active = associateModelCalls ? takeConfiguredNode(config, threadId, nodeId)
+				: popActiveNode(threadId, nodeId);
 		if (active == null) {
 			return;
 		}
+		recordError(active, state, ex, threadId, true);
+	}
 
+	private void recordError(ActiveNode active, Map<String, Object> state, Throwable ex, String threadId,
+			boolean collectLegacyTokens) {
 		try {
-			active.span().setAttribute(OUTPUT_VALUE, render(NodeIoRegistry.extractOutputs(nodeId, state)));
-			applyNodeTokens(active.span(), threadId);
+			active.span().setAttribute(OUTPUT_VALUE, render(NodeIoRegistry.extractOutputs(active.nodeId(), state)));
+			if (collectLegacyTokens && active.usage() == null) {
+				applyNodeTokens(active.span(), threadId);
+			}
 			if (ex != null) {
 				active.span().recordException(ex);
 				active.span().setStatus(StatusCode.ERROR, ex.getClass().getSimpleName() + ": " + ex.getMessage());
@@ -190,10 +456,10 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			}
 		}
 		catch (Exception e) {
-			log.warn("Failed to record Langfuse span error for node {}", nodeId, e);
+			log.warn("Failed to record Langfuse span error for node {}", active.nodeId(), e);
 		}
 		finally {
-			active.span().end();
+			endSpan(active);
 		}
 	}
 
@@ -225,20 +491,38 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		}
 		Deque<ActiveNode> stack = activeNodes.remove(threadId);
 		if (stack != null) {
-			for (ActiveNode active : stack) {
-				try {
-					active.span().setStatus(StatusCode.ERROR, danglingReason);
-				}
-				catch (Exception e) {
-					log.warn("Failed to mark interrupted span for node {}", active.nodeId(), e);
-				}
-				finally {
-					active.span().end();
-				}
-			}
+			stack.forEach(active -> endInterrupted(active, danglingReason));
 		}
 		attemptCounters.keySet().removeIf(key -> key.startsWith(threadId + "#"));
 		LangfuseService.discardAccumulators(threadId);
+	}
+
+	private void endInterrupted(ActiveNode active, String reason) {
+		try {
+			active.span().setStatus(StatusCode.ERROR, reason);
+		}
+		catch (Exception e) {
+			log.warn("Failed to mark interrupted span for node {}", active.nodeId(), e);
+		}
+		finally {
+			endSpan(active);
+		}
+	}
+
+	private void endSpan(ActiveNode active) {
+		try {
+			try {
+				if (active.usage() != null) {
+					active.usage().writeTo(active.span());
+				}
+			}
+			finally {
+				active.span().end();
+			}
+		}
+		catch (RuntimeException e) {
+			log.warn("Failed to end Langfuse span for node {}", active.nodeId(), e);
+		}
 	}
 
 	/**
@@ -278,19 +562,41 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		if (threadId == null) {
 			return null;
 		}
-		Deque<ActiveNode> stack = activeNodes.get(threadId);
-		if (stack == null || stack.isEmpty()) {
-			// before 未触发（如 interruptBefore 中断在节点执行前直接返回），属正常情况
-			return null;
-		}
-		ActiveNode active = stack.pop();
-		if (stack.isEmpty()) {
-			activeNodes.remove(threadId);
-		}
-		if (!Objects.equals(active.nodeId(), nodeId)) {
+		AtomicReference<ActiveNode> removed = new AtomicReference<>();
+		activeNodes.computeIfPresent(threadId, (key, stack) -> {
+			removed.set(stack.pop());
+			return stack.isEmpty() ? null : stack;
+		});
+		ActiveNode active = removed.get();
+		if (active != null && !Objects.equals(active.nodeId(), nodeId)) {
 			log.warn("Langfuse span stack mismatch: popped {} while finishing {}", active.nodeId(), nodeId);
 		}
 		return active;
+	}
+
+	private static String contextKey(String nodeId) {
+		return NodeTracingLifecycleListener.class.getName() + "/" + nodeId;
+	}
+
+	private ActiveNode configuredNode(RunnableConfig config, String nodeId) {
+		return config == null ? null : (ActiveNode) config.context().get(contextKey(nodeId));
+	}
+
+	private ActiveNode takeConfiguredNode(RunnableConfig config, String threadId, String nodeId) {
+		if (config == null) {
+			return null;
+		}
+		ActiveNode active = (ActiveNode) config.context().remove(contextKey(nodeId));
+		return active == null ? null : removeActiveNode(threadId, active);
+	}
+
+	private ActiveNode removeActiveNode(String threadId, ActiveNode active) {
+		AtomicBoolean removed = new AtomicBoolean();
+		activeNodes.computeIfPresent(threadId, (key, stack) -> {
+			removed.set(stack.remove(active));
+			return stack.isEmpty() ? null : stack;
+		});
+		return removed.get() ? active : null;
 	}
 
 	private String threadId(RunnableConfig config) {

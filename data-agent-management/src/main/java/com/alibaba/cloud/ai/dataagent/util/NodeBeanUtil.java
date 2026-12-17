@@ -15,8 +15,10 @@
  */
 package com.alibaba.cloud.ai.dataagent.util;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.graph.action.AsyncEdgeAction;
 import com.alibaba.cloud.ai.graph.action.AsyncNodeAction;
+import com.alibaba.cloud.ai.graph.action.AsyncNodeActionWithConfig;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import lombok.AllArgsConstructor;
@@ -41,6 +43,10 @@ public class NodeBeanUtil {
 
 	public <T extends NodeAction> AsyncNodeAction getNodeBeanAsync(Class<T> clazz) {
 		return AsyncNodeAction.node_async(getNodeBean(clazz));
+	}
+
+	public <T extends NodeAction> AsyncNodeActionWithConfig getNodeBeanAsync(String nodeId, Class<T> clazz) {
+		return context.getBean(NodeTracingLifecycleListener.class).traceAction(nodeId, getNodeBean(clazz));
 	}
 
 	public <T extends EdgeAction> EdgeAction getEdgeBean(Class<T> clazz) {

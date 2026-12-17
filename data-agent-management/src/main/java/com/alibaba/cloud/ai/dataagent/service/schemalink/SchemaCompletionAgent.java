@@ -29,6 +29,7 @@ import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreServic
 import com.alibaba.cloud.ai.dataagent.util.DatabaseUtil;
 import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.opentelemetry.context.Scope;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -96,7 +97,9 @@ public class SchemaCompletionAgent {
 		params.put("tools", SchemaCompletionTools.toolGuide(enabled));
 		String prompt = PromptConstant.getSchemaCompletionPromptTemplate().render(params);
 
-		try {
+		var observation = properties.getModelObservability();
+		var trace = observation.isEnabled() && observation.isSchemaToolsEnabled() ? new SchemaToolTrace() : null;
+		try (Scope ignored = trace == null ? Scope.noop() : trace.open()) {
 			// 这一次 call() 内部是多轮的"调工具 → 看结果 → 再决定"循环，由 Spring AI 完成，不在本项目代码里：
 			// OpenAiChatModel#internalCall 请求模型后，若回复里有 tool_calls，就用 ToolCallingManager
 			// 执行对应的
@@ -108,10 +111,13 @@ public class SchemaCompletionAgent {
 			String output = aiModelRegistry.getChatClient()
 				.prompt()
 				.user(prompt)
-				.toolCallbacks(enabledCallbacks(tools, enabled))
+				.toolCallbacks(observeCallbacks(tools, enabled, trace))
 				.call()
 				.content();
 			List<String> tables = parseTables(output, tableNames(allTables));
+			if (trace != null) {
+				trace.completion(tables.isEmpty() ? "no_valid_tables" : "success");
+			}
 			log.info("Schema completion: datasource={}, toolCalls={} {}, tables={}", datasourceId, tools.getCalls(),
 					tools.getCallsByTool(), tables);
 			if (tables.isEmpty()) {
@@ -124,7 +130,21 @@ public class SchemaCompletionAgent {
 			log.warn("Schema completion failed, falling back to warm start", e);
 			return warmTables;
 		}
+		finally {
+			if (trace != null) {
+				trace.finish();
+			}
+		}
 
+	}
+
+	private static List<ToolCallback> observeCallbacks(SchemaCompletionTools tools, List<String> enabled,
+			SchemaToolTrace trace) {
+		var callbacks = enabledCallbacks(tools, enabled);
+		if (trace != null) {
+			callbacks.replaceAll(trace::observe);
+		}
+		return callbacks;
 	}
 
 	/** 只把启用的工具交给大模型；prompt 里也只描述这些工具（见 {@link SchemaCompletionTools#toolGuide}）。 */

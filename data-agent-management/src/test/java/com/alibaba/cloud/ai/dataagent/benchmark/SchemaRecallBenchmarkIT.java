@@ -99,6 +99,7 @@ class SchemaRecallBenchmarkIT {
 				.chatMisses(chat == null ? 0 : chat.getMisses())
 				.promptTokens(chat == null ? 0 : chat.getPromptTokens())
 				.completionTokens(chat == null ? 0 : chat.getCompletionTokens())
+				.chatUsage(chat == null ? null : chat.usageSnapshot())
 				.deterministic(deterministic)
 				.build();
 			Path dir = BenchmarkReportWriter.write(config.getReportDir(), info, summary, results);

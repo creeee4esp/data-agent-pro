@@ -26,13 +26,15 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from gen.local_data import data_root
+
 from .build_knowledge import Validator, parse_json, strip_fence, write_outputs
 from .facts import Facts
 from .jobs import JobBuilder
 from .prompts import SYSTEM, build_messages
 
 HERE = Path(__file__).resolve().parent
-WORK = HERE / "work"
+WORK = data_root() / "dataset-gen/knowledge/work"
 BATCHES = WORK / "batches"
 OUTDIR = WORK / "out"
 JSON_EST = {"qa": 1300, "faq": 450, "business": 350}

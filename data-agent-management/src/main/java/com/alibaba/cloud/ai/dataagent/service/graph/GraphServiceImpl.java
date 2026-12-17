@@ -16,7 +16,11 @@
 package com.alibaba.cloud.ai.dataagent.service.graph;
 
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
+import com.alibaba.cloud.ai.dataagent.service.run.RunJournal;
+import com.alibaba.cloud.ai.dataagent.service.run.RunStore.Status;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties.UsageMode;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
 import com.alibaba.cloud.ai.dataagent.workflow.node.PlannerNode;
@@ -30,7 +34,10 @@ import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -53,6 +60,13 @@ public class GraphServiceImpl implements GraphService {
 
 	private final CompiledGraph compiledGraph;
 
+	private RunJournal journal;
+
+	@Autowired
+	void configureJournal(RunJournal journal) {
+		this.journal = journal.enabled() ? journal : null;
+	}
+
 	private final ExecutorService executor;
 
 	private final BaseCheckpointSaver checkpointSaver;
@@ -66,9 +80,9 @@ public class GraphServiceImpl implements GraphService {
 	private final NodeTracingLifecycleListener nodeTracingLifecycleListener;
 
 	public GraphServiceImpl(StateGraph stateGraph, CompileConfig compileConfig, BaseCheckpointSaver checkpointSaver,
-			ExecutorService executorService, MultiTurnContextManager multiTurnContextManager,
-			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener)
-			throws GraphStateException {
+			@Qualifier("agentTaskExecutor") ExecutorService executorService,
+			MultiTurnContextManager multiTurnContextManager, LangfuseService langfuseReporter,
+			NodeTracingLifecycleListener nodeTracingLifecycleListener) throws GraphStateException {
 		this.compiledGraph = stateGraph.compile(compileConfig);
 		this.checkpointSaver = checkpointSaver;
 		this.executor = executorService;
@@ -80,11 +94,26 @@ public class GraphServiceImpl implements GraphService {
 	@Override
 	public String nl2sql(String naturalQuery, String agentId) throws GraphRunnerException {
 		RunnableConfig config = RunnableConfig.builder().threadId(UUID.randomUUID().toString()).build();
-		try {
+		RunJournal.Execution execution = journal == null ? null : journal.start(config.threadId().orElseThrow(), false,
+				"nl2sql", Span.current(), naturalQuery, agentId, null);
+		if (execution != null) {
+			config = execution.attach(config);
+		}
+		try (Scope ignored = execution == null ? Scope.noop() : execution.context(Context.current()).makeCurrent()) {
 			OverAllState state = compiledGraph
 				.invoke(Map.of(IS_ONLY_NL2SQL, true, INPUT_KEY, naturalQuery, AGENT_ID, agentId), config)
 				.orElseThrow();
-			return state.value(SQL_GENERATE_OUTPUT, "");
+			String sql = state.value(SQL_GENERATE_OUTPUT, "");
+			if (execution != null) {
+				execution.finish(Status.COMPLETED, null, sql);
+			}
+			return sql;
+		}
+		catch (RuntimeException ex) {
+			if (execution != null) {
+				execution.finish(RunJournal.failure(ex), ex, null);
+			}
+			throw ex;
 		}
 		finally {
 			releaseCheckpoint(config);
@@ -110,15 +139,81 @@ public class GraphServiceImpl implements GraphService {
 			graphRequest.setConversationId(graphRequest.getThreadId());
 		}
 		String threadId = graphRequest.getThreadId();
-		// 创建或获取 StreamContext
-		StreamContext context = streamContextMap.computeIfAbsent(threadId, k -> new StreamContext());
-		context.setConversationId(graphRequest.getConversationId());
-		context.setSink(sink);
-		if (StringUtils.hasText(graphRequest.getHumanFeedbackContent())) {
-			handleHumanFeedback(graphRequest);
+		if (resuming) {
+			// 在创建上下文、重启对话轮次或更新检查点之前拒绝跨版本续跑。旧检查点只允许 legacy 读取。
+			var config = RunnableConfig.builder().threadId(threadId).build();
+			var version = checkpointSaver.get(config)
+				.map(checkpoint -> checkpoint.getState().get(TRACE_USAGE_VERSION))
+				.orElse(UsageMode.LEGACY.version);
+			if (!usageVersion().equals(version)) {
+				throw new IllegalStateException("Graph usage version mismatch: resume on " + version);
+			}
+		}
+		StreamContext context;
+		if (journal == null) {
+			context = streamContextMap.computeIfAbsent(threadId, k -> new StreamContext());
 		}
 		else {
-			handleNewProcess(graphRequest);
+			context = new StreamContext();
+			if (streamContextMap.putIfAbsent(threadId, context) != null) {
+				throw new IllegalStateException("Graph execution already active");
+			}
+		}
+		context.setConversationId(graphRequest.getConversationId());
+		context.setSink(sink);
+		try {
+			if (resuming) {
+				handleHumanFeedback(graphRequest);
+			}
+			else {
+				handleNewProcess(graphRequest);
+			}
+		}
+		catch (RuntimeException ex) {
+			if (streamContextMap.remove(threadId, context)) {
+				finish(context, RunJournal.failure(ex), ex);
+				if (context.getSpan() != null) {
+					langfuseReporter.endSpanError(context.getSpan(), threadId, ex);
+				}
+				context.cleanup();
+			}
+			throw ex;
+		}
+	}
+
+	private void begin(StreamContext context, String threadId, boolean resume, Span root, String request,
+			GraphRequest graph) {
+		synchronized (context) {
+			if (journal != null && streamContextMap.get(threadId) == context && !context.isCleaned()) {
+				context.setExecution(journal.start(threadId, resume, "data-agent", root, request, graph.getAgentId(),
+						graph.getConversationId()));
+			}
+		}
+	}
+
+	private RunnableConfig attach(StreamContext context, RunnableConfig config) {
+		return context.getExecution() == null ? config : context.getExecution().attach(config);
+	}
+
+	private void finish(StreamContext context, Status status, Throwable error) {
+		synchronized (context) {
+			var execution = context.getExecution();
+			if (execution != null) {
+				Object answer = context.getFinalAnswer() != null ? context.getFinalAnswer() : context.getReportAnswer();
+				execution.finish(status, error, answer);
+			}
+		}
+	}
+
+	@Override
+	public void clientDisconnected(String threadId, Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink) {
+		StreamContext context = streamContextMap.get(threadId);
+		if (context != null && context.getSink() == sink && streamContextMap.remove(threadId, context)) {
+			if (context.getExecution() != null) {
+				context.getExecution().disconnected();
+			}
+			// 当前 SSE 策略会实际停止图；仅记录断开事件本身不改变运行状态。
+			stop(threadId, context);
 		}
 	}
 
@@ -132,13 +227,22 @@ public class GraphServiceImpl implements GraphService {
 			return;
 		}
 		log.info("Stopping stream processing for threadId: {}", threadId);
-		StreamContext context = streamContextMap.remove(threadId);
+		stop(threadId, streamContextMap.remove(threadId));
+	}
+
+	private void stop(String threadId, StreamContext context) {
 		multiTurnContextManager.discardPending(context != null ? context.getConversationId() : threadId);
 		if (context != null) {
+			finish(context, Status.CANCELLED, null);
 			// 客户端断开，结束根 Langfuse span。必须在 discardThread 清理累加器之前，
 			// 否则根 span 的 token 汇总会被提前清空。
 			if (context.getSpan() != null && context.getSpan().isRecording()) {
-				langfuseReporter.endSpanSuccess(context.getSpan(), threadId, context.getCollectedOutput());
+				if (context.getExecution() != null) {
+					langfuseReporter.endSegment(context.getSpan(), threadId, Status.CANCELLED);
+				}
+				else {
+					langfuseReporter.endSpanSuccess(context.getSpan(), threadId, context.getCollectedOutput());
+				}
 			}
 			context.cleanup();
 			log.info("Cleaned up stream context for threadId: {}", threadId);
@@ -161,6 +265,10 @@ public class GraphServiceImpl implements GraphService {
 				stopStreamProcessing(threadId);
 			}
 		});
+	}
+
+	private String usageVersion() {
+		return langfuseReporter.usesModelUsage() ? UsageMode.MODEL.version : UsageMode.LEGACY.version;
 	}
 
 	private void handleNewProcess(GraphRequest graphRequest) {
@@ -186,14 +294,16 @@ public class GraphServiceImpl implements GraphService {
 		// 开始 Langfuse 追踪
 		Span span = langfuseReporter.startLLMSpan("graph-stream", graphRequest);
 		context.setSpan(span);
+		begin(context, threadId, false, span, query, graphRequest);
 
 		String multiTurnContext = multiTurnContextManager.buildContext(conversationId);
 		multiTurnContextManager.beginTurn(conversationId, query);
 		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(
 				Map.of(IS_ONLY_NL2SQL, nl2sqlOnly, INPUT_KEY, query, AGENT_ID, agentId, HUMAN_REVIEW_ENABLED,
-						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext, TRACE_THREAD_ID, threadId),
-				RunnableConfig.builder().threadId(threadId).build());
-		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
+						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext, TRACE_THREAD_ID, threadId,
+						TRACE_USAGE_VERSION, usageVersion()),
+				attach(context, RunnableConfig.builder().threadId(threadId).build()));
+		subscribeToFlux(context, nodeOutputFlux, graphRequest, span, threadId);
 	}
 
 	private void handleHumanFeedback(GraphRequest graphRequest) {
@@ -216,6 +326,7 @@ public class GraphServiceImpl implements GraphService {
 		// 开始 Langfuse 追踪
 		Span span = langfuseReporter.startLLMSpan("graph-feedback", graphRequest);
 		context.setSpan(span);
+		begin(context, threadId, true, span, feedbackContent, graphRequest);
 
 		Map<String, Object> feedbackData = Map.of("feedback", !graphRequest.isRejectedPlan(), "feedback_content",
 				feedbackContent);
@@ -238,8 +349,8 @@ public class GraphServiceImpl implements GraphService {
 			.addMetadata(RunnableConfig.HUMAN_FEEDBACK_METADATA_KEY, feedbackData)
 			.build();
 
-		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(null, resumeConfig);
-		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
+		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(null, attach(context, resumeConfig));
+		subscribeToFlux(context, nodeOutputFlux, graphRequest, span, threadId);
 	}
 
 	/**
@@ -247,19 +358,34 @@ public class GraphServiceImpl implements GraphService {
 	 * @param context 流式处理上下文
 	 * @param nodeOutputFlux 节点输出流
 	 * @param graphRequest 图请求
-	 * @param agentId 代理ID
+	 * @param root 提交这次订阅时对应的图根，避免排队期间被后续反馈替换
 	 * @param threadId 线程ID
 	 */
 	private void subscribeToFlux(StreamContext context, Flux<NodeOutput> nodeOutputFlux, GraphRequest graphRequest,
-			String agentId, String threadId) {
+			Span root, String threadId) {
 		CompletableFuture.runAsync(() -> {
 			// 在订阅之前检查上下文是否仍然有效
 			if (context.isCleaned()) {
 				log.debug("StreamContext cleaned before subscription for threadId: {}", threadId);
 				return;
 			}
-			Disposable disposable = nodeOutputFlux.subscribe(output -> handleNodeOutput(graphRequest, output),
-					error -> handleStreamError(graphRequest, error), () -> handleStreamComplete(graphRequest));
+			// 根 Span 已在提交前创建；Scope 只覆盖工作线程上的 subscribe，不跨线程等待流结束。
+			Disposable disposable;
+			Context parent = nodeTracingLifecycleListener.isModelAssociationEnabled() && root != null
+					&& root.isRecording() ? Context.root().with(root) : Context.current();
+			var execution = context.getExecution();
+			try (Scope ignored = (execution == null ? parent : execution.context(parent)).makeCurrent()) {
+				disposable = nodeOutputFlux.subscribe(output -> {
+					if (streamContextMap.get(threadId) == context) {
+						handleNodeOutput(graphRequest, output);
+					}
+				}, error -> handleStreamError(graphRequest, context, error),
+						() -> handleStreamComplete(graphRequest, context, root));
+			}
+			catch (RuntimeException ex) {
+				handleStreamError(graphRequest, context, ex);
+				return;
+			}
 			// 原子性地设置 Disposable，如果已经清理则立即释放
 			synchronized (context) {
 				if (context.isCleaned()) {
@@ -279,11 +405,14 @@ public class GraphServiceImpl implements GraphService {
 	/**
 	 * 处理流式错误 线程安全：使用 remove 操作确保只有一个线程能获取到 context
 	 */
-	private void handleStreamError(GraphRequest request, Throwable error) {
+	private void handleStreamError(GraphRequest request, StreamContext context, Throwable error) {
 		String agentId = request.getAgentId();
 		String threadId = request.getThreadId();
 		log.error("Error in stream processing for threadId: {}: ", threadId, error);
-		StreamContext context = streamContextMap.remove(threadId);
+		if (!streamContextMap.remove(threadId, context)) {
+			return;
+		}
+		finish(context, RunJournal.failure(error), error);
 		multiTurnContextManager.discardPending(request.getConversationId());
 		releaseCheckpoint(RunnableConfig.builder().threadId(threadId).build());
 		if (context != null && !context.isCleaned()) {
@@ -311,20 +440,34 @@ public class GraphServiceImpl implements GraphService {
 	/**
 	 * 处理流式完成 线程安全：使用 remove 操作确保只有一个线程能获取到 context
 	 */
-	private void handleStreamComplete(GraphRequest request) {
+	private void handleStreamComplete(GraphRequest request, StreamContext context, Span root) {
+		if (streamContextMap.get(request.getThreadId()) != context) {
+			return;
+		}
 		String agentId = request.getAgentId();
 		String threadId = request.getThreadId();
 		log.info("Stream processing completed successfully for threadId: {}", threadId);
-		multiTurnContextManager.finishTurn(request.getConversationId());
+		// 完成回调可能已经换线程；摘要在 finishTurn 中提交，必须使用本次订阅捕获的根。
+		try (Scope ignored = nodeTracingLifecycleListener.isModelAssociationEnabled() && root != null
+				? Context.root().with(root).makeCurrent() : Scope.noop()) {
+			multiTurnContextManager.finishTurn(request.getConversationId());
+		}
+		catch (RuntimeException failure) {
+			handleStreamError(request, context, failure);
+			return;
+		}
 		RunnableConfig config = RunnableConfig.builder().threadId(threadId).build();
 		boolean awaitingHumanFeedback = isAwaitingHumanFeedback(request, config);
 		if (!awaitingHumanFeedback) {
 			releaseCheckpoint(config);
 		}
-		StreamContext context = streamContextMap.remove(threadId);
-		if (context != null && !context.isCleaned()) {
+		if (streamContextMap.remove(threadId, context) && !context.isCleaned()) {
+			finish(context, awaitingHumanFeedback ? Status.WAITING_FOR_USER : Status.COMPLETED, null);
 			// 结束 Langfuse span（成功）。必须在清理节点级 accumulator 之前，否则根 span 拿不到 token 汇总。
-			if (context.getSpan() != null) {
+			if (awaitingHumanFeedback && context.getExecution() != null && context.getSpan() != null) {
+				langfuseReporter.endSegment(context.getSpan(), threadId, Status.WAITING_FOR_USER);
+			}
+			else if (context.getSpan() != null) {
 				langfuseReporter.endSpanSuccess(context.getSpan(), threadId, context.getCollectedOutput());
 			}
 			// 正常终止（非等待人工反馈）时清理 listener 侧的 attempt 计数器残留，避免无界增长。
@@ -367,6 +510,13 @@ public class GraphServiceImpl implements GraphService {
 		log.debug("Received output: {}", output.getClass().getSimpleName());
 		StreamContext context = streamContextMap.get(request.getThreadId());
 		if (context != null) {
+			if (context.getExecution() != null && !(output instanceof StreamingOutput)) {
+				output.state()
+					.value(RESULT)
+					.filter(String.class::isInstance)
+					.map(String.class::cast)
+					.ifPresent(context::setReportAnswer);
+			}
 			output.state()
 				.value(FINAL_ANSWER)
 				.map(Object::toString)
@@ -422,6 +572,7 @@ public class GraphServiceImpl implements GraphService {
 			GraphNodeResponse response = GraphNodeResponse.builder()
 				.agentId(request.getAgentId())
 				.threadId(threadId)
+				.runId(context.getExecution() == null ? null : RunJournal.runId(threadId))
 				.stepId(stepIdentity.stepId())
 				.attempt(stepIdentity.attempt())
 				.nodeName(node)
@@ -434,7 +585,7 @@ public class GraphServiceImpl implements GraphService {
 				log.warn("Failed to emit data to sink for threadId: {}, result: {}. Stopping stream processing.",
 						threadId, result);
 				// 如果发送失败，停止处理
-				stopStreamProcessing(threadId);
+				clientDisconnected(threadId, context.getSink());
 			}
 		}
 	}

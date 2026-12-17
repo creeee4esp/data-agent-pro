@@ -37,6 +37,8 @@ import java.util.Objects;
 @Data
 public class StreamContext {
 
+	private volatile com.alibaba.cloud.ai.dataagent.service.run.RunJournal.Execution execution;
+
 	private String conversationId;
 
 	private Disposable disposable;
@@ -48,6 +50,9 @@ public class StreamContext {
 	private TextType textType;
 
 	private String finalAnswer;
+
+	/** 报告正文仅用于本地归档，不改变 SSE 的 finalAnswer 事件。 */
+	private String reportAnswer;
 
 	private final Map<String, Integer> nodeAttempts = new HashMap<>();
 

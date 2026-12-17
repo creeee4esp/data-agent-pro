@@ -18,12 +18,15 @@ package com.alibaba.cloud.ai.dataagent.service.code.sandbox;
 import com.alibaba.cloud.ai.dataagent.properties.CodeExecutorProperties;
 import com.alibaba.cloud.ai.dataagent.service.code.PythonCodeExecutorService;
 import com.alibaba.cloud.ai.dataagent.service.code.sandbox.runtime.SaaSandboxTaskRunner;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import io.opentelemetry.context.Context;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -60,7 +63,9 @@ public class SaaSandboxPythonCodeExecutorService implements PythonCodeExecutorSe
 
 		Future<TaskResponse> future;
 		try {
-			future = executor.submit(() -> taskRunner.run(request));
+			Context node = NodeTracingLifecycleListener.currentNodeContext();
+			Callable<TaskResponse> task = () -> taskRunner.run(request);
+			future = executor.submit(node == null ? task : node.wrap(task));
 		}
 		catch (RuntimeException ex) {
 			return TaskResponse.exception("Python sandbox capacity is exhausted");

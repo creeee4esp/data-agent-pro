@@ -39,6 +39,19 @@ function event(
 }
 
 describe('groupWorkflowTimeline', () => {
+	it('新增归档标识随流式分片保留，旧消息不从 threadId 推导运行标识', () => {
+		const runId = '00000000-0000-4000-a000-000000000001';
+		const groups = groupWorkflowTimeline([
+			[event('PlannerNode', 'old')],
+			[event('SqlExecuteNode', 'a', { stepId: 'sql-1', attempt: 1, runId })],
+			[event('SqlExecuteNode', 'b', { stepId: 'sql-1', attempt: 1, runId })],
+		]);
+		expect(groups.map((g) => g.items.map((item) => item.runId))).toEqual([
+			[undefined],
+			[runId, runId],
+		]);
+	});
+
 	it('preserves repeated node attempts as separate steps', () => {
 		const groups = groupWorkflowTimeline([
 			[event('SqlExecuteNode', 'first', { stepId: 'sql-1', attempt: 1 })],

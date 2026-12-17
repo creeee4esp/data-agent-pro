@@ -187,7 +187,7 @@ Configuration prefix: `spring.ai.alibaba.data-agent.vector-store`
 | `enable-hybrid-search` | Enable hybrid search (vector retrieval + ES keyword retrieval); only effective with Elasticsearch | false |
 | `hybrid-search-timeout-ms` | Maximum wait time (ms) for each retrieval branch in hybrid search | 3000 |
 | `elasticsearch-min-score` | ES keyword search minimum score threshold, used to filter out low-relevance documents | 0.5 |
-| `file-path` | Local serialization file path for `SimpleVectorStore` (in-memory store only) | `./vectorstore/vectorstore.json` |
+| `file-path` | Local serialization file path for `SimpleVectorStore` (in-memory store only) | [`<data-root>/vectorstore/vectorstore.json`](extension/guides/local-data-and-benchmarks.md) |
 
 #### Vector Store Dependency Extension
 
@@ -419,7 +419,7 @@ Configuration prefix: `spring.ai.alibaba.data-agent.file`
 | Configuration Item | Description | Default Value |
 |-------------------|-------------|---------------|
 | `type` | Storage type (LOCAL/OSS) | LOCAL |
-| `path` | Local upload directory path | ./uploads |
+| `path` | Local upload directory path | [`<data-root>/uploads`](extension/guides/local-data-and-benchmarks.md) |
 | `url-prefix` | External access URL prefix | /uploads |
 | `image-size` | Image size limit (bytes) | 2097152 (2MB) |
 | `path-prefix` | Object storage path prefix | "" |

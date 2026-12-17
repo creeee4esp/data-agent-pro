@@ -17,6 +17,9 @@ package com.alibaba.cloud.ai.dataagent.config;
 
 import com.alibaba.cloud.ai.dataagent.annotation.McpServerTool;
 import com.alibaba.cloud.ai.dataagent.service.mcp.McpServerService;
+import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.JournalTools;
+import com.alibaba.cloud.ai.dataagent.service.run.RunJournal;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.context.annotation.Bean;
@@ -31,8 +34,13 @@ public class McpServerConfig {
 	// 立马扫描tool了，但是我们的tool功能需要依赖LLM（比如NL2SQL），所以间接依赖了chatClient，循环依赖。
 	@Bean
 	@McpServerTool
-	public ToolCallbackProvider mcpServerTools(McpServerService mcpServerService) {
-		return MethodToolCallbackProvider.builder().toolObjects(mcpServerService).build();
+	public ToolCallbackProvider mcpServerTools(McpServerService mcpServerService, RunJournal journal) {
+		var provider = MethodToolCallbackProvider.builder().toolObjects(mcpServerService).build();
+		if (!journal.interactionsEnabled())
+			return provider;
+		return () -> java.util.Arrays.stream(provider.getToolCallbacks())
+			.map(callback -> JournalTools.external(journal, callback))
+			.toArray(ToolCallback[]::new);
 	}
 
 }

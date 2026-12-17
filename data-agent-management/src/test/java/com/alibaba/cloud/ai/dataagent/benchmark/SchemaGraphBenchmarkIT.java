@@ -15,6 +15,8 @@
  */
 package com.alibaba.cloud.ai.dataagent.benchmark;
 
+import com.alibaba.cloud.ai.dataagent.properties.LocalDataPaths;
+
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.EdgeType;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.JoinPathResolver;
@@ -63,7 +65,7 @@ import static org.mockito.Mockito.when;
  * <li>合理性：命名推断边至少有一端的列是该表的主键（"引用实体表"），否则大概率是两张事实表碰巧同名的列；</li>
  * <li>核心表之间的命名推断边，不在干净外键里的逐条列出。</li>
  * </ul>
- * 全部边写到 {@code target/schema-graph/<时间>-<schema>/edges.json} 供人工检查。
+ * 全部边写到 {@code benchmark-results/schema-graph/<时间>-<schema>/edges.json} 供人工检查。
  * <p>
  * 依赖真实基础设施：MySQL（enterprise_dw_l，由 tools/dataset-gen 生成）、Embedding 服务（默认本地 Ollama）、生成器输出的
  * {@code clean_metadata.json}（{@code -Dbenchmark.graph.clean-metadata=}
@@ -90,8 +92,12 @@ class SchemaGraphBenchmarkIT {
 	@Test
 	void buildsGraphForWholeSchema() throws Exception {
 		BenchmarkConfig config = BenchmarkConfig.from(System.getProperties(), System.getenv());
-		Path cleanMetadata = Paths.get(System.getProperty("benchmark.graph.clean-metadata", "../tools/dataset-gen/out/"
-				+ OUT_DIRS.getOrDefault(config.getSchemaName(), "") + "/clean_metadata.json"));
+		String tier = OUT_DIRS.getOrDefault(config.getSchemaName(), "");
+		Path metadata = LocalDataPaths.root().resolve("dataset-gen/out").resolve(tier).resolve("clean_metadata.json");
+		if (Files.notExists(metadata) && System.getenv().getOrDefault("DATA_AGENT_DATA_ROOT", "").isBlank()) {
+			metadata = Path.of("../tools/dataset-gen/out", tier, "clean_metadata.json");
+		}
+		Path cleanMetadata = Paths.get(System.getProperty("benchmark.graph.clean-metadata", metadata.toString()));
 		assertTrue(Files.exists(cleanMetadata),
 				"clean metadata not found (generate the dataset first): " + cleanMetadata.toAbsolutePath());
 		ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);

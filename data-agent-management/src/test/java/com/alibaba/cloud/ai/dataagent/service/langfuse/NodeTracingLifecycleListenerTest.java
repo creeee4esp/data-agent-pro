@@ -710,11 +710,20 @@ class NodeTracingLifecycleListenerTest {
 		LangfuseService.discardAccumulators(otherThread);
 
 		List<SpanData> spans = nodeSpans();
-		assertEquals(300L, spans.get(0).getAttributes().get(PROMPT_TOKENS));
-		assertEquals(6L, spans.get(1).getAttributes().get(PROMPT_TOKENS));
+		// 不同 Trace 的开始时间没有可靠的先后关系，按父 Span 验证两个节点各自的计数。
+		assertEquals(2, spans.size());
+		var byParent = spans.stream().collect(java.util.stream.Collectors.toMap(SpanData::getParentSpanId, s -> s));
+		var a = byParent.get(rootSpan.getSpanContext().getSpanId());
+		var b = byParent.get(otherRoot.getSpanContext().getSpanId());
+		assertNotNull(a);
+		assertNotNull(b);
+		assertEquals(rootSpan.getSpanContext().getTraceId(), a.getTraceId());
+		assertEquals(otherRoot.getSpanContext().getTraceId(), b.getTraceId());
+		assertEquals(300L, a.getAttributes().get(PROMPT_TOKENS));
+		assertEquals(6L, b.getAttributes().get(PROMPT_TOKENS));
 		// 各自的 attempt 都从 1 开始，没有互相影响
-		assertEquals(1L, spans.get(0).getAttributes().get(ATTEMPT));
-		assertEquals(1L, spans.get(1).getAttributes().get(ATTEMPT));
+		assertEquals(1L, a.getAttributes().get(ATTEMPT));
+		assertEquals(1L, b.getAttributes().get(ATTEMPT));
 	}
 
 	/**

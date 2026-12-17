@@ -49,6 +49,7 @@ import com.alibaba.cloud.ai.graph.checkpoint.savers.mysql.CreateOption;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.mysql.MysqlSaver;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
 import com.knuddels.jtokkit.api.EncodingType;
+import io.opentelemetry.context.Context;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.BatchingStrategy;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -77,6 +78,7 @@ import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.web.client.RestClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
@@ -207,6 +209,7 @@ public class DataAgentConfiguration implements DisposableBean {
 			keyStrategyHashMap.put(HUMAN_FEEDBACK_DATA, KeyStrategy.REPLACE);
 			// Langfuse 追踪：threadId 透传
 			keyStrategyHashMap.put(TRACE_THREAD_ID, KeyStrategy.REPLACE);
+			keyStrategyHashMap.put(TRACE_USAGE_VERSION, KeyStrategy.REPLACE);
 			// Final result
 			keyStrategyHashMap.put(RESULT, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FINAL_ANSWER, KeyStrategy.REPLACE);
@@ -214,22 +217,22 @@ public class DataAgentConfiguration implements DisposableBean {
 		};
 
 		StateGraph stateGraph = new StateGraph(NL2SQL_GRAPH_NAME, keyStrategyFactory)
-			.addNode(INTENT_RECOGNITION_NODE, nodeBeanUtil.getNodeBeanAsync(IntentRecognitionNode.class))
-			.addNode(EVIDENCE_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(EvidenceRecallNode.class))
-			.addNode(QUERY_ENHANCE_NODE, nodeBeanUtil.getNodeBeanAsync(QueryEnhanceNode.class))
-			.addNode(SCHEMA_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(SchemaRecallNode.class))
-			.addNode(TABLE_RELATION_NODE, nodeBeanUtil.getNodeBeanAsync(TableRelationNode.class))
-			.addNode(FEASIBILITY_ASSESSMENT_NODE, nodeBeanUtil.getNodeBeanAsync(FeasibilityAssessmentNode.class))
-			.addNode(SQL_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(SqlGenerateNode.class))
-			.addNode(PLANNER_NODE, nodeBeanUtil.getNodeBeanAsync(PlannerNode.class))
-			.addNode(PLAN_EXECUTOR_NODE, nodeBeanUtil.getNodeBeanAsync(PlanExecutorNode.class))
-			.addNode(SQL_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(SqlExecuteNode.class))
-			.addNode(PYTHON_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonGenerateNode.class))
-			.addNode(PYTHON_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonExecuteNode.class))
-			.addNode(PYTHON_ANALYZE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonAnalyzeNode.class))
-			.addNode(REPORT_GENERATOR_NODE, nodeBeanUtil.getNodeBeanAsync(ReportGeneratorNode.class))
-			.addNode(SEMANTIC_CONSISTENCY_NODE, nodeBeanUtil.getNodeBeanAsync(SemanticConsistencyNode.class))
-			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HumanFeedbackNode.class));
+			.addNode(INTENT_RECOGNITION_NODE, nodeBeanUtil.getNodeBeanAsync(INTENT_RECOGNITION_NODE, IntentRecognitionNode.class))
+			.addNode(EVIDENCE_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(EVIDENCE_RECALL_NODE, EvidenceRecallNode.class))
+			.addNode(QUERY_ENHANCE_NODE, nodeBeanUtil.getNodeBeanAsync(QUERY_ENHANCE_NODE, QueryEnhanceNode.class))
+			.addNode(SCHEMA_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(SCHEMA_RECALL_NODE, SchemaRecallNode.class))
+			.addNode(TABLE_RELATION_NODE, nodeBeanUtil.getNodeBeanAsync(TABLE_RELATION_NODE, TableRelationNode.class))
+			.addNode(FEASIBILITY_ASSESSMENT_NODE, nodeBeanUtil.getNodeBeanAsync(FEASIBILITY_ASSESSMENT_NODE, FeasibilityAssessmentNode.class))
+			.addNode(SQL_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_GENERATE_NODE, SqlGenerateNode.class))
+			.addNode(PLANNER_NODE, nodeBeanUtil.getNodeBeanAsync(PLANNER_NODE, PlannerNode.class))
+			.addNode(PLAN_EXECUTOR_NODE, nodeBeanUtil.getNodeBeanAsync(PLAN_EXECUTOR_NODE, PlanExecutorNode.class))
+			.addNode(SQL_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_EXECUTE_NODE, SqlExecuteNode.class))
+			.addNode(PYTHON_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(PYTHON_GENERATE_NODE, PythonGenerateNode.class))
+			.addNode(PYTHON_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(PYTHON_EXECUTE_NODE, PythonExecuteNode.class))
+			.addNode(PYTHON_ANALYZE_NODE, nodeBeanUtil.getNodeBeanAsync(PYTHON_ANALYZE_NODE, PythonAnalyzeNode.class))
+			.addNode(REPORT_GENERATOR_NODE, nodeBeanUtil.getNodeBeanAsync(REPORT_GENERATOR_NODE, ReportGeneratorNode.class))
+			.addNode(SEMANTIC_CONSISTENCY_NODE, nodeBeanUtil.getNodeBeanAsync(SEMANTIC_CONSISTENCY_NODE, SemanticConsistencyNode.class))
+			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HUMAN_FEEDBACK_NODE, HumanFeedbackNode.class));
 
 		stateGraph.addEdge(START, INTENT_RECOGNITION_NODE)
 			.addConditionalEdges(INTENT_RECOGNITION_NODE, edge_async(new IntentRecognitionDispatcher()),
@@ -443,7 +446,7 @@ public class DataAgentConfiguration implements DisposableBean {
 	}
 
 	@Bean(name = "dbOperationExecutor")
-	public ExecutorService dbOperationExecutor() {
+	public ExecutorService dbOperationExecutor(DataAgentProperties properties, OpenTelemetryConfig telemetry) {
 		// 初始化专用线程池，用于数据库操作
 		// 线程数量设置为CPU核心数的2倍，但不少于4个，不超过16个
 		int corePoolSize = Math.max(4, Math.min(Runtime.getRuntime().availableProcessors() * 2, 16));
@@ -468,7 +471,17 @@ public class DataAgentConfiguration implements DisposableBean {
 		this.dbOperationExecutor = new ThreadPoolExecutor(corePoolSize, corePoolSize, 60L, TimeUnit.SECONDS,
 				new LinkedBlockingQueue<>(500), threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
 
-		return dbOperationExecutor;
+		// 标题、摘要、离线索引和事务后事件均独立执行。队列满时 CallerRuns 也不能借用提交节点。
+		return properties.getRunRecording().isEnabled() || properties.getModelObservability().isEnabled() && telemetry.isEnabled()
+				? Context.root().wrap(dbOperationExecutor) : dbOperationExecutor;
+	}
+
+	// 两个视图共用原始池，只有显式指定的图内任务在每次提交时捕获上下文。
+	@Bean(defaultCandidate = false, destroyMethod = "")
+	@DependsOn("dbOperationExecutor")
+	public ExecutorService agentTaskExecutor(DataAgentProperties properties, OpenTelemetryConfig telemetry) {
+		return properties.getRunRecording().isEnabled() || properties.getModelObservability().isEnabled() && telemetry.isEnabled()
+				? Context.taskWrapping(dbOperationExecutor) : dbOperationExecutor;
 	}
 
 	@Override

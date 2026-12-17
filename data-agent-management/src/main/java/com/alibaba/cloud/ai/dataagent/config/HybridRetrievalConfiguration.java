@@ -37,7 +37,7 @@ public class HybridRetrievalConfiguration {
 	@ConditionalOnMissingBean(HybridRetrievalStrategy.class)
 	@ConditionalOnProperty(name = "spring.ai.vectorstore.type", havingValue = "elasticsearch")
 	HybridRetrievalStrategy elasticsearchHybridRetrievalStrategy(
-			@Qualifier("dbOperationExecutor") ExecutorService executorService, VectorStore vectorStore,
+			@Qualifier("agentTaskExecutor") ExecutorService executorService, VectorStore vectorStore,
 			FusionStrategy fusionStrategy, DataAgentProperties properties,
 			@Value("${spring.ai.vectorstore.elasticsearch.index-name:spring-ai-document-index}") String indexName) {
 		ElasticsearchHybridRetrievalStrategy strategy = new ElasticsearchHybridRetrievalStrategy(executorService,

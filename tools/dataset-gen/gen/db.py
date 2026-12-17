@@ -19,8 +19,12 @@ from pathlib import Path
 
 import pymysql
 
+from . import isolated_m0
+
 
 def connect(cfg, use_database=True):
+    if cfg["database"].casefold() == isolated_m0.DATABASE or cfg.get("out_dir") in ("out/isolated_m0", "out/p5_m0"):
+        raise ValueError("隔离 m0 专用配置只能通过 --isolated-m0 使用")
     db = cfg["db"]
     return pymysql.connect(
         host=db["host"],
@@ -35,8 +39,16 @@ def connect(cfg, use_database=True):
 
 
 def execute(conn, sql, args=None):
+    tables = getattr(conn, "p5_tables", None)
+    created = None
+    if tables is not None:
+        send, created = isolated_m0.check_sql(sql, tables)
+        if not send:
+            return ()
     with conn.cursor() as cur:
         cur.execute(sql, args)
+        if created is not None:
+            tables.add(created)
         return cur.fetchall()
 
 
@@ -68,6 +80,8 @@ def run_sql_file(conn, path):
 
 def load_csv(conn, table, csv_path, columns):
     """LOAD DATA LOCAL INFILE 批量导入；CSV 中 \\N 表示 NULL。"""
+    if getattr(conn, "p5_tables", None) is not None:
+        return isolated_m0.insert_csv(conn, table, csv_path, columns)
     path = Path(csv_path).resolve().as_posix().replace("'", "\\'")
     cols = ", ".join(f"`{c}`" for c in columns)
     execute(conn, "SET SESSION foreign_key_checks = 0, unique_checks = 0")

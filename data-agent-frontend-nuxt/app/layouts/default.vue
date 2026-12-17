@@ -172,6 +172,7 @@
 								@click="navigateToPath('/prompt-config')"
 							/>
 
+
 							<v-list-group value="knowledge">
 								<template #activator="{ props }">
 									<v-list-item
@@ -243,6 +244,16 @@
 									class="rounded-lg mb-1 navigation-sub-item"
 									color="primary"
 									@click="navigateToPath('/system/model-config')"
+								/>
+								<v-list-item
+									v-if="archiveEnabled"
+									prepend-icon="mdi-chart-timeline-variant"
+									title="运行观测"
+									:active="isActive('/agent-runs') || route.path.startsWith('/agent-runs/')"
+									density="compact"
+									class="rounded-lg mb-1 navigation-sub-item"
+									color="primary"
+									@click="navigateToPath('/agent-runs')"
 								/>
 							</v-list-group>
 
@@ -322,6 +333,7 @@ const { mobile } = useDisplay();
 const router = useRouter();
 const route = useRoute();
 // 默认都展开
+const archiveEnabled = String(useRuntimeConfig().public.runObservability) === 'true';
 const openedGroups = ref(['knowledge', 'system']);
 
 watch(
@@ -343,11 +355,14 @@ type DrawerAgentOption = {
 };
 
 const agents = ref<DrawerAgentOption[]>([]);
+provide('run-agents', agents);
 const selectedAgentId = ref<number | undefined>(undefined);
 const globalChatModelName = ref('');
 
 const routeTitleMap: Record<string, string> = {
 	'/chat': '数据问答',
+	'/agent-runs': '运行总览',
+	'/agent-runs/records': '运行记录',
 	'/dashboard': '数据看板',
 	'/prompt-config': '提示词配置',
 	'/knowledge/business': '业务知识配置',
@@ -365,6 +380,7 @@ const currentRouteTitle = computed(() => {
 	if (route.path.startsWith('/agent/') && route.path !== '/agent/new') {
 		return '智能体详情';
 	}
+	if (route.path.startsWith('/agent-runs/') && !routeTitleMap[route.path]) return '运行详情';
 	return routeTitleMap[route.path] || 'Data Agent';
 });
 
@@ -401,6 +417,10 @@ function getQueryWithAgentId(agentId?: number) {
 }
 
 function applyAgentToCurrentRoute(agentId: number, replace = false) {
+	if (!replace && route.params.runId) {
+		router.push({ path: '/agent-runs/records', query: { agentId: String(agentId) } });
+		return;
+	}
 	if (route.path === '/agent/new') return;
 	const target =
 		route.path.startsWith('/agent/') && route.path !== '/agent/new'

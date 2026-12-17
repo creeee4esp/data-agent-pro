@@ -35,6 +35,17 @@ spring:
       type: simple
     alibaba:
       data-agent:
+        # 本地研究用途。可访问 /api/runs 的客户端能读取全部归档和正文。
+        run-recording:
+          enabled: true
+          managed: true
+          query-enabled: true
+          interactions-enabled: true
+        model-observability:
+          enabled: true
+          schema-tools-enabled: true
+          # legacy 保留原统计，enabled 只增加旁路观测。model 需同时启用观测和 Langfuse，重启生效。
+          usage-mode: legacy
         context-summary:
           enabled: true
           max-raw-turns: 15
@@ -73,8 +84,7 @@ spring:
         file:
           type: local
           path-prefix: data-agent
-          # 当前目录下不要用点， ./uploads win下拼接完整格式路径会解析不了，比如 data-agent/./uploads win识别不了
-          path: uploads
+          # 未显式指定 path 时使用本机数据根目录下的 uploads。
           url-prefix: /uploads
           imageSize: 2097152
           oss:

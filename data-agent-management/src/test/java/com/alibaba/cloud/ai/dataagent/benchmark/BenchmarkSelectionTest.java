@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -29,6 +32,7 @@ import java.util.Map;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.LegacySchemaLinker;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkingMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Task 7 新增的评测器功能：实现选择、默认评测名、可复现性比较。
@@ -114,6 +118,31 @@ class BenchmarkSelectionTest {
 	private static QuestionResult result(String id, List<String> ranked, long millis) {
 		return new QuestionResult(id, "L1", Collections.emptyList(), ranked,
 				Collections.singletonList(Collections.singleton("a")), millis);
+	}
+
+	@Test
+	void localDataPathsAndCompatibleOptions(@TempDir Path root) throws IOException {
+		var env = Map.of("DATA_AGENT_DATA_ROOT", root.toString());
+		var cfg = BenchmarkConfig.from(Map.of(), env);
+		assertEquals(root.resolve("cache/llm-cache"), cfg.getChatCacheDir());
+		assertEquals(root.resolve("cache/embedding-cache"), cfg.getEmbeddingCacheDir());
+		assertEquals(root.resolve("benchmark-results/schema-benchmark"), cfg.getReportDir());
+		var custom = BenchmarkConfig.from(Map.of("benchmark.report-dir", "existing"), env);
+		assertEquals(Path.of("existing"), custom.getReportDir());
+		String live = "benchmark.model-comparison.live";
+		String old = "benchmark.p4.live";
+		assertEquals("false", BenchmarkConfig.option(Map.of(), live, old, "false"));
+		for (String key : List.of(live, old)) {
+			assertEquals("true", BenchmarkConfig.option(Map.of(key, "true"), live, old, "false"));
+		}
+		assertThrows(IllegalArgumentException.class,
+				() -> BenchmarkConfig.option(Map.of(live, "false", old, "true"), live, old, "false"));
+		var resources = Path.of("src/test/resources");
+		for (var pair : Map.of("p4-models", "model-comparison", "p4-deepseek", "model-comparison-deepseek")
+			.entrySet()) {
+			assertEquals(Files.readString(resources.resolve(pair.getKey() + ".json")),
+					Files.readString(resources.resolve(pair.getValue() + ".json")));
+		}
 	}
 
 }

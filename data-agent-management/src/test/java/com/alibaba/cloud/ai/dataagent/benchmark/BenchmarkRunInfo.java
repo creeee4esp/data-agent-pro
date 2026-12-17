@@ -72,7 +72,7 @@ public class BenchmarkRunInfo {
 	/** 对话模型名；未使用时为 null。 */
 	String chatModel;
 
-	/** 对话模型调用次数、未命中缓存次数、token 用量（含命中缓存的，即不缓存时的成本）。 */
+	/** 兼容历史报告的等效用量，含缓存重放，不能用来计算本轮费用。 */
 	long chatCalls;
 
 	long chatMisses;
@@ -80,6 +80,13 @@ public class BenchmarkRunInfo {
 	long promptTokens;
 
 	long completionTokens;
+
+	ChatUsage chatUsage;
+
+	/** 区分本轮模型响应和重放。响应可能合并工具轮次，不能据此推断供应商 HTTP 尝试数。 */
+	public record ChatUsage(long cacheHits, long replayInput, long replayOutput, Long knownFreshInput,
+			Long knownFreshOutput, String costStatus) {
+	}
 
 	/** 可复现性检查结果：true 一致、false 不一致、null 未检查。 */
 	Boolean deterministic;

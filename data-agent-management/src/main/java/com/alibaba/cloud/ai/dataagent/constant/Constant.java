@@ -161,4 +161,7 @@ public final class Constant {
 	// Langfuse 追踪：threadId 透传到 graph state，用于 token 累计
 	public static final String TRACE_THREAD_ID = "TRACE_THREAD_ID";
 
+	// 图暂停后恢复时，保持本轮的计量版本。
+	public static final String TRACE_USAGE_VERSION = "TRACE_USAGE_VERSION";
+
 }

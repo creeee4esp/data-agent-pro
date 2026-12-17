@@ -15,11 +15,50 @@
  */
 package com.alibaba.cloud.ai.dataagent.properties;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DataAgentPropertiesTest {
+
+	@Test
+	void modelObservabilityDefaultsToDisabled() {
+		assertFalse(new DataAgentProperties().getModelObservability().isEnabled());
+		assertFalse(new DataAgentProperties().getModelObservability().isSchemaToolsEnabled());
+		assertEquals(DataAgentProperties.UsageMode.LEGACY,
+				new DataAgentProperties().getModelObservability().getUsageMode());
+	}
+
+	@Test
+	void usageModeBindsOnlyKnownValues() {
+		String prefix = "spring.ai.alibaba.data-agent.model-observability";
+		var source = new MapConfigurationPropertySource(Map.of(prefix + ".usage-mode", "model"));
+		var target = Bindable.of(DataAgentProperties.ModelObservability.class);
+		assertEquals(DataAgentProperties.UsageMode.MODEL, new Binder(source).bind(prefix, target).get().getUsageMode());
+		source.put(prefix + ".usage-mode", "both");
+		assertThrows(BindException.class, () -> new Binder(source).bind(prefix, target));
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void modelObservabilityBindsFromProjectPrefix(boolean enabled) {
+		String prefix = "spring.ai.alibaba.data-agent";
+		var source = new MapConfigurationPropertySource(Map.of(prefix + ".model-observability.enabled", enabled,
+				prefix + ".model-observability.schema-tools-enabled", enabled));
+		var properties = new Binder(source).bind(prefix, Bindable.of(DataAgentProperties.class)).get();
+		assertEquals(enabled, properties.getModelObservability().isEnabled());
+		assertEquals(enabled, properties.getModelObservability().isSchemaToolsEnabled());
+	}
 
 	@Test
 	void defaultChartTimeoutAllowsStructuredOutputRepair() {

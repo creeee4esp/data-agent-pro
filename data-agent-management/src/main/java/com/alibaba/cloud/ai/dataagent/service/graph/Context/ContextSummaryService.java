@@ -15,6 +15,10 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.graph.Context;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.ModelCallSource;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import io.opentelemetry.context.Context;
+
 import com.alibaba.cloud.ai.dataagent.entity.ChatContextSummary;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatContextSummaryMapper;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
@@ -105,7 +109,8 @@ public class ContextSummaryService {
 		if (!runningTasks.add(conversationId)) {
 			return;
 		}
-		CompletableFuture.runAsync(() -> summarize(conversationId), executorService)
+		Context background = ModelCallSource.BACKGROUND_SUMMARY.backgroundContext();
+		CompletableFuture.runAsync(background.wrap(() -> summarize(conversationId)), executorService)
 			.whenComplete((unused, error) -> runningTasks.remove(conversationId));
 	}
 
@@ -183,7 +188,9 @@ public class ContextSummaryService {
 		params.put("end_turn", end);
 		params.put("turns", text.toString().trim());
 		String prompt = PromptConstant.getContextSummaryPromptTemplate().render(params);
+		Context background = Context.current();
 		return llmService.toStringFlux(llmService.callUser(prompt))
+			.contextWrite(ctx -> ctx.put(NodeTracingLifecycleListener.REACTOR_CONTEXT_KEY, background))
 			.collect(StringBuilder::new, StringBuilder::append)
 			.map(StringBuilder::toString)
 			.block(Duration.ofSeconds(properties.getContextSummary().getLlmTimeoutSeconds()));

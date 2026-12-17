@@ -29,8 +29,10 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from gen.local_data import data_root
+
 HERE = Path(__file__).resolve().parent
-WORK = HERE / "work"
+WORK = data_root() / "dataset-gen/knowledge/work"
 QBATCHES = WORK / "qbatches"
 QOUT = WORK / "qout"
 SEED = 20261026

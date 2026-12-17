@@ -25,6 +25,7 @@ import com.alibaba.druid.sql.SQLUtils;
 import com.alibaba.druid.sql.ast.SQLStatement;
 import com.alibaba.druid.sql.ast.statement.SQLSelectStatement;
 import org.springframework.ai.document.Document;
+import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.JournalTools;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -121,12 +122,14 @@ final class SchemaCompletionTools {
 		}
 	}
 
-	@Tool(name = "retrieve_schema", description = "用检索词查找相关的列（排除已经召回过的列），返回列及其所属表")
+	@Tool(resultConverter = JournalTools.ResultConverter.class, name = "retrieve_schema",
+			description = "用检索词查找相关的列（排除已经召回过的列），返回列及其所属表")
 	public String retrieveSchema(@ToolParam(description = "检索词，描述要找的列，例如：商品品类名称") String query) {
 		if (overBudget("retrieve_schema")) {
 			return BUDGET_EXHAUSTED;
 		}
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		SchemaToolTrace.started(query);
 		List<Document> hits = vectorStoreService.similaritySearch(query,
 				b.and(b.and(b.eq(Constant.DATASOURCE_ID, datasourceId.toString()),
 						b.eq(DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.COLUMN)),
@@ -142,27 +145,35 @@ final class SchemaCompletionTools {
 		return fresh.isEmpty() ? "没有新的相关列。" : formatColumnsByTable(fresh);
 	}
 
-	@Tool(name = "describe_tables", description = "查看指定表的全部列（名称、类型、注释）")
+	@Tool(resultConverter = JournalTools.ResultConverter.class, name = "describe_tables",
+			description = "查看指定表的全部列（名称、类型、注释）")
 	public String describeTables(@ToolParam(description = "表名列表，一次最多 5 张") List<String> tableNames) {
 		if (overBudget("describe_tables")) {
 			return BUDGET_EXHAUSTED;
 		}
 		List<String> names = tableNames.size() > MAX_DESCRIBE_TABLES ? tableNames.subList(0, MAX_DESCRIBE_TABLES)
 				: tableNames;
+		SchemaToolTrace.started(names);
 		List<Document> columns = schemaService.getColumnDocumentsByTableName(datasourceId, names);
 		for (Document column : columns) {
 			seenColumns.add(columnKey(column));
 		}
-		return columns.isEmpty() ? "没有找到这些表：" + names : formatColumnsByTable(columns);
+		if (columns.isEmpty()) {
+			SchemaToolTrace.outcome("business_error");
+			return "没有找到这些表：" + names;
+		}
+		return formatColumnsByTable(columns);
 
 	}
 
-	@Tool(name = "expand_family", description = "查看一张代表表被折叠的同族表（分表、备份、副本）")
+	@Tool(resultConverter = JournalTools.ResultConverter.class, name = "expand_family",
+			description = "查看一张代表表被折叠的同族表（分表、备份、副本）")
 	public String expandFamily(@ToolParam(description = "代表表的表名") String familyId) {
 		if (overBudget("expand_family")) {
 			return BUDGET_EXHAUSTED;
 		}
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		SchemaToolTrace.started(familyId);
 		List<Document> tables = vectorStoreService.getDocumentsOnlyByFilter(b.and(
 				b.and(b.eq(Constant.DATASOURCE_ID, datasourceId.toString()),
 						b.eq(DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.TABLE)),
@@ -188,7 +199,7 @@ final class SchemaCompletionTools {
 		return familyId + " 的同族表（共 " + (tables.size() - 1) + " 张）：" + String.join(", ", members);
 	}
 
-	@Tool(name = "explore_schema",
+	@Tool(resultConverter = JournalTools.ResultConverter.class, name = "explore_schema",
 			description = "在数据库上执行一条只读 SELECT，查看样本数据或取值（例如 SELECT DISTINCT 某列），最多返回 5 行。用于确认列的含义和取值，不要用它回答问题")
 	public String exploreSchema(@ToolParam(description = "一条 SELECT 语句") String sql) {
 		if (overBudget("explore_schema")) {
@@ -197,7 +208,8 @@ final class SchemaCompletionTools {
 		return runReadOnly(sql, EXPLORE_ROWS);
 	}
 
-	@Tool(name = "verify_schema", description = "试执行一条能回答问题的完整 SELECT，检查所选的表和列是否足够：成功返回行数和前 3 行，失败返回数据库的报错（例如列不存在）")
+	@Tool(resultConverter = JournalTools.ResultConverter.class, name = "verify_schema",
+			description = "试执行一条能回答问题的完整 SELECT，检查所选的表和列是否足够：成功返回行数和前 3 行，失败返回数据库的报错（例如列不存在）")
 	public String verifySchema(@ToolParam(description = "回答问题的完整 SELECT 语句") String sql) {
 		if (overBudget("verify_schema")) {
 			return BUDGET_EXHAUSTED;
@@ -208,23 +220,29 @@ final class SchemaCompletionTools {
 	/** 校验只读后执行，返回总行数（执行器最多取 1000 行）和前 {@code previewRows} 行；出错时返回报错信息。 */
 	private String runReadOnly(String sql, int previewRows) {
 		if (sqlRunner == null) {
+			SchemaToolTrace.outcome("unavailable");
 			return "当前环境不支持执行 SQL。";
 		}
 		String rejection = readOnlyViolation(sql, dialect);
 		if (rejection != null) {
+			SchemaToolTrace.outcome("rejected");
 			return rejection;
 		}
 		try {
+			SchemaToolTrace.started(sql);
 			ResultSetBO result = sqlRunner.apply(sql);
 			if (result == null) {
+				SchemaToolTrace.outcome("business_error");
 				return "执行失败：没有返回结果。";
 			}
 			if (result.getErrorMsg() != null && !result.getErrorMsg().isEmpty()) {
+				SchemaToolTrace.outcome("business_error");
 				return "执行失败：" + result.getErrorMsg();
 			}
 			return formatRows(result, previewRows);
 		}
 		catch (RuntimeException e) {
+			SchemaToolTrace.failed(e);
 			return "执行失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
 		}
 	}
@@ -283,7 +301,11 @@ final class SchemaCompletionTools {
 	/** 记一次调用；返回是否已超出上限（超出时工具不再执行）。 */
 	private boolean overBudget(String tool) {
 		callsByTool.merge(tool, 1, Integer::sum);
-		return ++calls > MAX_CALLS;
+		boolean exceeded = ++calls > MAX_CALLS;
+		if (exceeded) {
+			SchemaToolTrace.outcome("budget_exceeded");
+		}
+		return exceeded;
 	}
 
 	Map<String, Integer> getCallsByTool() {

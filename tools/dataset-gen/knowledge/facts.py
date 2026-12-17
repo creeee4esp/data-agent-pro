@@ -24,6 +24,7 @@ from pathlib import Path
 import pymysql
 
 from gen import db as gendb
+from gen.local_data import metadata
 from gen import layer_rules
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +47,7 @@ def layer_of(name):
 
 class Facts:
 
-    def __init__(self, schema="enterprise_dw_l", meta_dir=ROOT / "out" / "s2-large"):
+    def __init__(self, schema="enterprise_dw_l", meta_dir=metadata("s2-large")):
         meta = json.loads((Path(meta_dir) / "clean_metadata.json").read_text(encoding="utf-8"))
         self.tables = meta["tables"]
         self.foreign_keys = meta["foreign_keys"]

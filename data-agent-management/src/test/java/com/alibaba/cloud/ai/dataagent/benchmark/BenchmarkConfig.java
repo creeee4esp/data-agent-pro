@@ -15,8 +15,12 @@
  */
 package com.alibaba.cloud.ai.dataagent.benchmark;
 
+import com.alibaba.cloud.ai.dataagent.properties.LocalDataPaths;
+
 import lombok.Builder;
+import lombok.ToString;
 import lombok.Value;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -32,8 +36,16 @@ import java.util.function.Function;
  * 数据库密码优先读环境变量 {@code BENCHMARK_DB_PASSWORD}，避免出现在命令行历史里。
  */
 @Value
-@Builder
+@Builder(toBuilder = true)
 public class BenchmarkConfig {
+
+	static final String DEEPSEEK_URL = "https://api.deepseek.com";
+
+	static final String DEEPSEEK_MODEL = "deepseek-flash";
+
+	static final String DEEPSEEK_KEY = "DEEPSEEK_API_KEY";
+
+	static final String DEEPSEEK_PATH = "/chat/completions";
 
 	/** 被评测的 SchemaLinker 实现名，见 SchemaLinkerRegistry；取值与生产配置 schema-linking.mode 一致。 */
 	String linker;
@@ -49,6 +61,8 @@ public class BenchmarkConfig {
 
 	String dbUser;
 
+	@JsonIgnore
+	@ToString.Exclude
 	String dbPassword;
 
 	/** 数据库名（MySQL 的 schema），用于列出要初始化的表。 */
@@ -65,12 +79,17 @@ public class BenchmarkConfig {
 
 	String embeddingModel;
 
-	/** OpenAI 兼容的对话模型服务地址（agentic 补全用）；API key 读环境变量 BENCHMARK_CHAT_API_KEY。 */
+	@Builder.Default
+	String chatProvider = "custom";
+
+	/** OpenAI 兼容的对话模型服务地址。DeepSeek 使用单独的凭据和固定的官方地址。 */
 	String chatBaseUrl;
 
 	/** 对话模型名；为空时不装配对话模型。 */
 	String chatModel;
 
+	@JsonIgnore
+	@ToString.Exclude
 	String chatApiKey;
 
 	/** 附加到 base-url 后的对话接口路径；为空时用 Spring AI 默认的 /v1/chat/completions。 */
@@ -103,6 +122,7 @@ public class BenchmarkConfig {
 	 * @param env 通常传 {@code System.getenv()}
 	 */
 	public static BenchmarkConfig from(Map<?, ?> props, Map<String, String> env) {
+		Path root = LocalDataPaths.root(env);
 		Function<String, String> get = key -> {
 			Object value = props.get("benchmark." + key);
 			return value == null ? null : value.toString();
@@ -113,7 +133,17 @@ public class BenchmarkConfig {
 		}
 		String linker = orDefault(get.apply("linker"), "legacy");
 		String schema = orDefault(get.apply("schema"), "enterprise_dw");
-		return BenchmarkConfig.builder()
+		String provider = orDefault(get.apply("chat.provider"), "custom");
+		boolean deepSeek = "deepseek".equals(provider);
+		if (!deepSeek && !"custom".equals(provider)) {
+			throw new IllegalArgumentException("Unsupported benchmark.chat.provider");
+		}
+		if (deepSeek && (!DEEPSEEK_URL.equals(orDefault(get.apply("chat.base-url"), DEEPSEEK_URL))
+				|| !DEEPSEEK_PATH.equals(orDefault(get.apply("chat.completions-path"), DEEPSEEK_PATH))
+				|| !DEEPSEEK_MODEL.equals(orDefault(get.apply("chat.model"), DEEPSEEK_MODEL)))) {
+			throw new IllegalArgumentException("Conflicting DeepSeek benchmark overrides");
+		}
+		var config = BenchmarkConfig.builder()
 			.linker(linker)
 			.label(orDefault(get.apply("label"), linker))
 			.verifyDeterminism(Boolean.parseBoolean(orDefault(get.apply("verify-determinism"), "true")))
@@ -132,15 +162,31 @@ public class BenchmarkConfig {
 			.embeddingModel(orDefault(get.apply("embedding.model"), "qwen3-embedding:0.6b"))
 			.chatBaseUrl(orDefault(get.apply("chat.base-url"), "http://localhost:11434"))
 			.chatModel(orDefault(get.apply("chat.model"), ""))
-			.chatApiKey(orDefault(env.get("BENCHMARK_CHAT_API_KEY"), ""))
+			.chatApiKey(deepSeek ? "" : orDefault(env.get("BENCHMARK_CHAT_API_KEY"), ""))
 			.chatCompletionsPath(orDefault(get.apply("chat.completions-path"), ""))
 			.chatCacheOnly(Boolean.parseBoolean(orDefault(get.apply("chat.cache-only"), "false")))
-			.chatCacheDir(Paths.get(orDefault(get.apply("chat.cache-dir"), "target/llm-cache")))
+			.chatCacheDir(Paths.get(orDefault(get.apply("chat.cache-dir"), root.resolve("cache/llm-cache").toString())))
 			.completionTools(orDefault(get.apply("completion-tools"), ""))
 			.vectorStore(orDefault(get.apply("vector-store"), "simple"))
 			.elasticsearchUrl(orDefault(get.apply("elasticsearch.url"), "http://127.0.0.1:9200"))
-			.embeddingCacheDir(Paths.get(orDefault(get.apply("embedding.cache-dir"), "target/embedding-cache")))
-			.reportDir(Paths.get(orDefault(get.apply("report-dir"), "target/schema-benchmark")))
+			.embeddingCacheDir(Paths
+				.get(orDefault(get.apply("embedding.cache-dir"), root.resolve("cache/embedding-cache").toString())))
+			.reportDir(Paths
+				.get(orDefault(get.apply("report-dir"), root.resolve("benchmark-results/schema-benchmark").toString())))
+			.build();
+		return deepSeek ? config.withDeepSeek(env) : config;
+	}
+
+	BenchmarkConfig withDeepSeek(Map<String, String> env) {
+		String key = env.get(DEEPSEEK_KEY);
+		if (key == null || key.isBlank()) {
+			throw new IllegalStateException("Missing DEEPSEEK_API_KEY in the benchmark process");
+		}
+		return toBuilder().chatProvider("deepseek")
+			.chatBaseUrl(DEEPSEEK_URL)
+			.chatModel(DEEPSEEK_MODEL)
+			.chatCompletionsPath(DEEPSEEK_PATH)
+			.chatApiKey(key)
 			.build();
 	}
 
@@ -165,6 +211,17 @@ public class BenchmarkConfig {
 
 	private static String orDefault(String value, String defaultValue) {
 		return value == null || value.trim().isEmpty() ? defaultValue : value.trim();
+	}
+
+	// 旧脚本继续可用，但不能在相互矛盾的参数下意外启用付费运行。
+	static String option(Map<?, ?> options, String key, String legacy, String fallback) {
+		Object value = options.get(key);
+		Object old = options.get(legacy);
+		if (old != null && value != null && !old.equals(value)) {
+			throw new IllegalArgumentException("Conflicting benchmark options: " + key + ", " + legacy);
+		}
+		Object selected = value != null ? value : old;
+		return selected == null ? fallback : selected.toString();
 	}
 
 }

@@ -32,6 +32,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from gen.local_data import data_root
+
 import pymysql
 
 from .facts import Facts
@@ -230,7 +232,9 @@ def write_outputs(docs_done, qa_done, biz_done, failures):
              "synonyms": obj["synonyms"], **job["meta"]} for job, obj in sorted(biz_done, key=lambda x: x[0]["id"])]
     (OUT / "business.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
                                         encoding="utf-8")
-    (OUT / "failures.jsonl").write_text("".join(json.dumps(f, ensure_ascii=False) + "\n" for f in failures),
+    work = data_root() / "dataset-gen/knowledge/work"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "failures.jsonl").write_text("".join(json.dumps(f, ensure_ascii=False) + "\n" for f in failures),
                                         encoding="utf-8")
 
 
@@ -258,7 +262,7 @@ def main():
         jobs = picked
     print(f"jobs: {len(jobs)} {dict(Counter(j['kind'] for j in jobs))}", flush=True)
 
-    llm = LlmClient(HERE / ".llm-cache", cache_only=args.cache_only)
+    llm = LlmClient(data_root() / "cache/knowledge", cache_only=args.cache_only)
     validator = Validator(facts)
     docs_done, qa_done, biz_done, failures, rounds = [], [], [], [], Counter()
     started = time.time()

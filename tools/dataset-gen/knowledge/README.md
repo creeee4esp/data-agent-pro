@@ -4,10 +4,12 @@
 
 ## 生成方式
 
+批次清单内的 `work/...` 以外部 `<data-root>/dataset-gen/knowledge/` 为基准。旧批次须连同结果复制后再续作。正式语料、题集与清单仍由发布脚本在源码目录生成，提交前需人工审核。见[目录说明](../../../docs/extension/guides/local-data-and-benchmarks.md)。
+
 - **事实由规则取出**（`facts.py`、`jobs.py`）：表与字段（干净元数据）、血缘 SQL（分层规则）、噪声表家族、枚举值、报告里的数字（直接查 `enterprise_dw_l`）、变更 / 事故 / 需求单的事件（固定种子随机）。
 - **正文由大模型撰写**（写作要求见 `prompts.py`）：只能使用给定事实，数字原样照抄。当前提交的语料由 Kiro 子智能体撰写（`workbench.py` 导出任务批次，每个子智能体写一批并自查）；`build_knowledge.py` 是调用 DeepSeek API 的另一种方式，校验规则相同。
 - **校验后落盘**（`build_knowledge.py`）：标题和二级标题、篇幅、必须出现的表名 / 字段 / 数字、不存在的表名、Markdown 表格、套话；QA 的 SQL 在 `enterprise_dw_l` 上执行，必须非空且不用噪声表；QA 问题与端到端评测的 72 题不能过于相似。不通过时把问题反馈给大模型重写，最多 3 轮。
-- 大模型响应缓存在 `.llm-cache/`（不提交）；同样的请求只调用一次。
+- 大模型响应缓存在 `<data-root>/cache/knowledge/`（不提交）；同样的请求只调用一次。
 
 ## 运行
 
@@ -33,7 +35,7 @@ python -m knowledge.build_knowledge --cache-only          # 只用缓存重建
 | `manifest.jsonl` | 文档元数据：文件、标题、二级标题、docType、涉及的表 / 指标、生效日期（只给评测器用，不参与向量化） |
 | `qa_faq.jsonl` | QA（含经执行验证的 `sql`）和 FAQ |
 | `business.jsonl` | 业务知识：businessTerm、description、synonyms |
-| `failures.jsonl` | 未通过校验的任务（应为空） |
+| `work/failures.jsonl` | 未通过校验的任务（应为空） |
 
 ## 当前语料（2026-10-26）
 

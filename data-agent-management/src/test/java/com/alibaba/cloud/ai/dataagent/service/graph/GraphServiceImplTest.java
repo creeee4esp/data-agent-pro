@@ -18,11 +18,13 @@ package com.alibaba.cloud.ai.dataagent.service.graph;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
+import com.alibaba.cloud.ai.dataagent.service.graph.Context.StreamContext;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import com.alibaba.cloud.ai.graph.CompiledGraph;
 import com.alibaba.cloud.ai.graph.CompileConfig;
+import com.alibaba.cloud.ai.graph.NodeOutput;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.StateGraph;
@@ -32,6 +34,7 @@ import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,14 +42,17 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -135,6 +141,68 @@ class GraphServiceImplTest {
 	}
 
 	@Test
+	void subscriptionUsesExistingGraphRootAndRestoresWorker() throws Exception {
+		// runAsync 只在订阅期间激活已经创建的图根，不在池线程上保留它。
+		try (var provider = SdkTracerProvider.builder().build()) {
+			var root = provider.get("graph-test").spanBuilder("graph-root").startSpan();
+			var release = new CountDownLatch(1);
+			try {
+				when(langfuseReporter.startLLMSpan(anyString(), any())).thenReturn(root);
+				when(multiTurnContextManager.buildContext(anyString())).thenReturn("(无)");
+				when(nodeTracingLifecycleListener.isModelAssociationEnabled()).thenReturn(true);
+				var observed = new CompletableFuture<Span>();
+				when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.defer(() -> {
+					observed.complete(Span.current());
+					return Flux.never();
+				}));
+				var request = GraphRequest.builder().agentId("1").conversationId("test").query("test").build();
+				var blocked = executor.submit(() -> release.await(5, TimeUnit.SECONDS));
+				graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+				// 模拟等待订阅期间 StreamContext 的根引用发生变化。已排队任务仍属于原来的图。
+				var contexts = (Map<?, ?>) ReflectionTestUtils.getField(graphService, "streamContextMap");
+				var stream = (StreamContext) contexts.get(request.getThreadId());
+				stream.setSpan(Span.getInvalid());
+				release.countDown();
+				assertTrue(blocked.get(5, TimeUnit.SECONDS));
+				assertSame(root, observed.get(5, TimeUnit.SECONDS));
+				assertFalse(executor.submit(() -> Span.current().getSpanContext().isValid()).get(5, TimeUnit.SECONDS));
+				graphService.stopStreamProcessing(request.getThreadId());
+			}
+			finally {
+				release.countDown();
+				root.end();
+			}
+		}
+	}
+
+	@Test
+	void asyncCompletionSchedulesSummaryWithOriginalTrigger() throws Exception {
+		// 流完成时已经离开订阅线程，不能依赖 subscribe 期间的 Scope。
+		try (var provider = SdkTracerProvider.builder().build()) {
+			var root = provider.get("test").spanBuilder("root").startSpan();
+			try {
+				var trigger = new CompletableFuture<Span>();
+				when(langfuseReporter.startLLMSpan(anyString(), any())).thenReturn(root);
+				when(nodeTracingLifecycleListener.isModelAssociationEnabled()).thenReturn(true);
+				when(multiTurnContextManager.buildContext("conversation")).thenReturn("(无)");
+				doAnswer(invocation -> {
+					trigger.complete(Span.current());
+					return null;
+				}).when(multiTurnContextManager).finishTurn("conversation");
+				when(compiledGraph.stream(anyMap(), any(RunnableConfig.class)))
+					.thenReturn(Flux.<NodeOutput>empty().publishOn(reactor.core.scheduler.Schedulers.parallel()));
+				var request = GraphRequest.builder().agentId("1").conversationId("conversation").query("q").build();
+				graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+				assertSame(root, trigger.get(5, TimeUnit.SECONDS));
+				verify(nodeTracingLifecycleListener, timeout(2000)).finishThread(request.getThreadId());
+			}
+			finally {
+				root.end();
+			}
+		}
+	}
+
+	@Test
 	void graphStreamProcess_newProcess_setsThreadIdIfMissing() {
 		stubStreamDependencies();
 		GraphRequest request = GraphRequest.builder()
@@ -171,6 +239,46 @@ class GraphServiceImplTest {
 
 		assertEquals("existing-thread", request.getConversationId());
 		assertNotEquals("existing-thread", request.getThreadId());
+	}
+
+	@Test
+	void legacyCannotResumeModelCheckpointOrReleaseIt() throws Exception {
+		// 回滚后的实例不能把前一个版本暂停的图改用旧计量继续执行。
+		var request = GraphRequest.builder().threadId("paused").agentId("1").conversationId("conv")
+			.humanFeedback(true).humanFeedbackContent("approve").build();
+		var checkpoint = Checkpoint.builder().nodeId("PLANNER_NODE").nextNodeId("HUMAN_FEEDBACK_NODE")
+			.state(Map.of("TRACE_USAGE_VERSION", "model-v1")).build();
+		when(checkpointSaver.get(any(RunnableConfig.class))).thenReturn(Optional.of(checkpoint));
+		var failure = assertThrows(IllegalStateException.class,
+				() -> graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request));
+		assertEquals("Graph usage version mismatch: resume on model-v1", failure.getMessage());
+		verify(compiledGraph, never()).updateState(any(), anyMap());
+		verify(checkpointSaver, never()).release(any());
+		verify(langfuseReporter, never()).startLLMSpan(anyString(), any());
+	}
+
+	@Test
+	void modelAcceptsMatchingCheckpointAndRejectsUnversionedRun() throws Exception {
+		when(langfuseReporter.usesModelUsage()).thenReturn(true);
+		var request = GraphRequest.builder().threadId("paused").agentId("1").conversationId("conv")
+			.humanFeedback(true).humanFeedbackContent("approve").build();
+		var checkpoint = Checkpoint.builder().nodeId("PLANNER_NODE").nextNodeId("HUMAN_FEEDBACK_NODE")
+			.state(Map.of("TRACE_USAGE_VERSION", "model-v1")).build();
+		var old = Checkpoint.builder().nodeId("PLANNER_NODE").nextNodeId("HUMAN_FEEDBACK_NODE").state(Map.of()).build();
+		// 先命中旧记录，随后匹配新版本。恢复执行完成时不再等待下一轮人工反馈。
+		when(checkpointSaver.get(any(RunnableConfig.class))).thenReturn(Optional.of(old))
+			.thenReturn(Optional.of(checkpoint)).thenReturn(Optional.empty());
+		var failure = assertThrows(IllegalStateException.class,
+				() -> graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request));
+		assertEquals("Graph usage version mismatch: resume on legacy-v1", failure.getMessage());
+		verify(compiledGraph, never()).updateState(any(), anyMap());
+		stubStreamDependencies();
+		when(compiledGraph.updateState(any(RunnableConfig.class), anyMap()))
+			.thenReturn(RunnableConfig.builder().threadId("paused").build());
+		when(compiledGraph.stream(isNull(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+		verify(compiledGraph).updateState(any(RunnableConfig.class), anyMap());
+		verify(nodeTracingLifecycleListener, timeout(2000)).finishThread("paused");
 	}
 
 	@Test
@@ -322,6 +430,7 @@ class GraphServiceImplTest {
 		List<GraphNodeResponse> nodeEvents = responses.stream()
 			.filter(response -> response.getEventType() == GraphEventType.NODE_OUTPUT && !response.isComplete())
 			.toList();
+		org.junit.jupiter.api.Assertions.assertNull(nodeEvents.get(0).getRunId());
 		assertEquals(nodeEvents.get(0).getStepId(), nodeEvents.get(1).getStepId());
 		assertNotEquals(nodeEvents.get(1).getStepId(), nodeEvents.get(2).getStepId());
 		assertNotEquals(nodeEvents.get(0).getStepId(), nodeEvents.get(3).getStepId());
@@ -534,6 +643,104 @@ class GraphServiceImplTest {
 		when(compiledGraph.invoke(anyMap(), any(RunnableConfig.class))).thenReturn(Optional.empty());
 
 		assertThrowsExactly(NoSuchElementException.class, () -> graphService.nl2sql("test", "1"));
+	}
+
+
+	@Test
+	void disconnectCancelsOnlyMatchingExecution(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		var store = new com.alibaba.cloud.ai.dataagent.service.run.FileRunStore(dir);
+		graphService.configureJournal(new com.alibaba.cloud.ai.dataagent.service.run.RunJournal(store));
+		stubStreamDependencies();
+		when(mockSpan.getSpanContext()).thenReturn(io.opentelemetry.api.trace.SpanContext.getInvalid());
+		when(mockSpan.isRecording()).thenReturn(true);
+		var request = GraphRequest.builder().agentId("1").query("test").build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().unicast().onBackpressureBuffer();
+		var subscribed = new CountDownLatch(1);
+		var cancelled = new CountDownLatch(1);
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(
+				Flux.<com.alibaba.cloud.ai.graph.NodeOutput>never().doOnSubscribe(d -> subscribed.countDown())
+					.doOnCancel(cancelled::countDown));
+		graphService.graphStreamProcess(sink, request);
+		assertTrue(subscribed.await(5, TimeUnit.SECONDS));
+		String thread = request.getThreadId();
+		graphService.clientDisconnected(thread, Sinks.many().unicast().onBackpressureBuffer());
+		assertEquals(1L, cancelled.getCount());
+		graphService.clientDisconnected(thread, sink);
+		assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+		var events = store.read(store.runs().get(0)).events();
+		assertEquals("CLIENT_DISCONNECTED", events.get(3).type());
+		assertEquals("CANCELLED", events.get(4).status().name());
+		verify(langfuseReporter).endSegment(mockSpan, thread, com.alibaba.cloud.ai.dataagent.service.run.RunStore.Status.CANCELLED);
+		verify(langfuseReporter, never()).endSpanSuccess(eq(mockSpan), eq(thread), anyString());
+	}
+
+	@Test
+	void waitingIsNotCompletion(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		var store = new com.alibaba.cloud.ai.dataagent.service.run.FileRunStore(dir);
+		graphService.configureJournal(new com.alibaba.cloud.ai.dataagent.service.run.RunJournal(store));
+		stubStreamDependencies();
+		when(mockSpan.getSpanContext()).thenReturn(io.opentelemetry.api.trace.SpanContext.getInvalid());
+		when(checkpointSaver.get(any(RunnableConfig.class))).thenReturn(Optional.of(Checkpoint.builder()
+			.nodeId("PLANNER_NODE").nextNodeId("HUMAN_FEEDBACK_NODE").state(java.util.Map.of()).build()));
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		var request = GraphRequest.builder().agentId("1").humanFeedback(true).query("test").build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().unicast().onBackpressureBuffer();
+		var completed = sink.asFlux().collectList().toFuture();
+		graphService.graphStreamProcess(sink, request);
+		completed.get(5, TimeUnit.SECONDS);
+		var events = store.read(store.runs().get(0)).events();
+		assertEquals("WAITING_FOR_USER", events.get(3).status().name());
+		verify(langfuseReporter).endSegment(mockSpan, request.getThreadId(), com.alibaba.cloud.ai.dataagent.service.run.RunStore.Status.WAITING_FOR_USER);
+	}
+
+
+	@Test
+	void journalCapturesNl2sqlWithoutLangfuse(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		var store = new com.alibaba.cloud.ai.dataagent.service.run.FileRunStore(dir);
+		graphService.configureJournal(new com.alibaba.cloud.ai.dataagent.service.run.RunJournal(store));
+		var state = mock(OverAllState.class);
+		when(state.value(eq("SQL_GENERATE_OUTPUT"), eq(""))).thenReturn("SELECT 1");
+		when(compiledGraph.invoke(anyMap(), any(RunnableConfig.class))).thenReturn(Optional.of(state));
+		assertEquals("SELECT 1", graphService.nl2sql("synthetic", "1"));
+		var history = store.read(store.runs().get(0));
+		assertEquals(List.of(), history.issues());
+		assertEquals("nl2sql", history.events().get(0).workflow());
+		assertEquals("COMPLETED", history.events().get(3).status().name());
+	}
+
+	@Test
+	void completionCallbackFailureClosesJournal(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		var store = new com.alibaba.cloud.ai.dataagent.service.run.FileRunStore(dir);
+		graphService.configureJournal(new com.alibaba.cloud.ai.dataagent.service.run.RunJournal(store));
+		stubStreamDependencies();
+		when(mockSpan.getSpanContext()).thenReturn(io.opentelemetry.api.trace.SpanContext.getInvalid());
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		org.mockito.Mockito.doThrow(new IllegalStateException("synthetic")).when(multiTurnContextManager).finishTurn(anyString());
+		var request = GraphRequest.builder().agentId("1").query("test").build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().unicast().onBackpressureBuffer();
+		graphService.graphStreamProcess(sink, request);
+		executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+		var events = store.read(store.runs().get(0)).events();
+		assertEquals("FAILED", events.get(events.size() - 1).status().name());
+		assertEquals(IllegalStateException.class.getName(), events.get(events.size() - 1).error());
+	}
+
+
+	@Test
+	void recordedStepUsesPersistedRunIdentity(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		var store = new com.alibaba.cloud.ai.dataagent.service.run.FileRunStore(dir);
+		graphService.configureJournal(new com.alibaba.cloud.ai.dataagent.service.run.RunJournal(store));
+		stubStreamDependencies();
+		when(mockSpan.getSpanContext()).thenReturn(io.opentelemetry.api.trace.SpanContext.getInvalid());
+		var chunk = streamingOutput("QueryEnhanceNode", "synthetic", new OverAllState());
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.just(chunk));
+		var request = GraphRequest.builder().agentId("1").query("test").build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().unicast().onBackpressureBuffer();
+		var responses = sink.asFlux().map(ServerSentEvent::data).collectList().toFuture();
+		graphService.graphStreamProcess(sink, request);
+		var first = responses.get(5, TimeUnit.SECONDS).get(0);
+		assertEquals(store.runs().get(0), first.getRunId());
+		assertEquals("QueryEnhanceNode", first.getNodeName());
 	}
 
 }

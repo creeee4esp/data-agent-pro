@@ -51,7 +51,7 @@ public final class BenchmarkReportWriter {
 
 	/**
 	 * 写出报告。
-	 * @param root 报告根目录，例如 target/schema-benchmark
+	 * @param root 报告根目录，例如 benchmark-results/schema-benchmark
 	 * @return 本次报告所在目录
 	 */
 	public static Path write(Path root, BenchmarkRunInfo info, MetricsSummary summary, List<QuestionResult> results)
@@ -63,13 +63,17 @@ public final class BenchmarkReportWriter {
 		report.put("run", info);
 		report.put("summary", summary);
 		report.put("questions", toQuestionRows(results, info.getKs()));
+		writeFiles(dir, report, renderMarkdown(info, summary, results));
+		return dir;
+	}
+
+	static void writeFiles(Path dir, Object report, String markdown) throws IOException {
 		ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
 			.enable(SerializationFeature.INDENT_OUTPUT)
 			.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 		mapper.writeValue(dir.resolve("report.json").toFile(), report);
 
-		Files.write(dir.resolve("summary.md"), renderMarkdown(info, summary, results).getBytes(StandardCharsets.UTF_8));
-		return dir;
+		Files.writeString(dir.resolve("summary.md"), markdown, StandardCharsets.UTF_8);
 	}
 
 	/** 逐题结果：在 QuestionResult 的基础上，加上每个 K 的召回率和是否全命中，方便直接查看 JSON。 */
@@ -130,11 +134,20 @@ public final class BenchmarkReportWriter {
 				.append(info.getChatCalls())
 				.append(" 次（未命中缓存 ")
 				.append(info.getChatMisses())
-				.append("），token 输入 ")
+				.append("），含重放的等效 token 输入 ")
 				.append(info.getPromptTokens())
 				.append(" / 输出 ")
 				.append(info.getCompletionTokens())
 				.append(" |\n");
+			var usage = info.getChatUsage();
+			if (usage != null) {
+				md.append("| 缓存重放等效输入 / 输出 | ").append(usage.replayInput()).append(" / ")
+					.append(usage.replayOutput()).append(" |\n");
+				md.append("| 本轮新响应已知输入 / 输出 | ")
+					.append(usage.knownFreshInput() == null ? "未知" : usage.knownFreshInput()).append(" / ")
+					.append(usage.knownFreshOutput() == null ? "未知" : usage.knownFreshOutput()).append(" |\n");
+				md.append("| 费用状态 | ").append(usage.costStatus()).append(" |\n");
+			}
 		}
 		md.append("| 可复现性 | ").append(describeDeterminism(info.getDeterministic())).append(" |\n\n");
 

@@ -17,6 +17,8 @@ package com.alibaba.cloud.ai.dataagent.service.langfuse;
 
 import com.alibaba.cloud.ai.dataagent.config.OpenTelemetryConfig;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties.UsageMode;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
@@ -24,6 +26,7 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +42,10 @@ public class LangfuseService {
 	private final Tracer tracer;
 
 	private final boolean enabled;
+
+	private final UsageMode usageMode;
+
+	public static final String USAGE_VERSION = "langfuse.observation.metadata.usage_version";
 
 	// --- Span Attribute Keys ---
 	private static final AttributeKey<String> INPUT_VALUE = AttributeKey.stringKey("input.value");
@@ -88,8 +95,18 @@ public class LangfuseService {
 	private static final ConcurrentHashMap<String, Span> ROOT_SPANS = new ConcurrentHashMap<>();
 
 	public LangfuseService(Tracer langfuseTracer, OpenTelemetryConfig openTelemetryConfig) {
+		this(langfuseTracer, openTelemetryConfig, new DataAgentProperties());
+	}
+
+	@Autowired
+	public LangfuseService(Tracer langfuseTracer, OpenTelemetryConfig openTelemetryConfig, DataAgentProperties properties) {
 		this.tracer = langfuseTracer;
 		this.enabled = openTelemetryConfig.isEnabled();
+		this.usageMode = openTelemetryConfig.usageMode(properties);
+	}
+
+	public boolean usesModelUsage() {
+		return usageMode == UsageMode.MODEL;
 	}
 
 	/**
@@ -112,6 +129,7 @@ public class LangfuseService {
 					request.getAgentId() != null ? request.getAgentId() : "",
 					request.getThreadId() != null ? request.getThreadId() : "", request.isNl2sqlOnly(),
 					request.isHumanFeedback());
+			span.setAttribute(USAGE_VERSION, usageMode.version);
 			span.setAttribute(INPUT_VALUE, inputValue);
 			span.setAttribute(ATTR_AGENT_ID, request.getAgentId() != null ? request.getAgentId() : "");
 			span.setAttribute(ATTR_THREAD_ID, request.getThreadId() != null ? request.getThreadId() : "");
@@ -120,7 +138,9 @@ public class LangfuseService {
 
 			// 初始化该 threadId 的 token 累计器
 			if (request.getThreadId() != null) {
-				TOKEN_ACCUMULATOR.put(request.getThreadId(), new long[] { 0, 0 });
+				if (!usesModelUsage()) {
+					TOKEN_ACCUMULATOR.put(request.getThreadId(), new long[] { 0, 0 });
+				}
 				ROOT_SPANS.put(request.getThreadId(), span);
 			}
 
@@ -215,8 +235,24 @@ public class LangfuseService {
 	}
 
 	/**
-	 * 结束 Span（成功），附带累计的 token 用量
+	 * 暂停和主动取消保留本段用量，不把业务状态映射为 OTel OK。
 	 */
+	public void endSegment(Span span, String threadId, com.alibaba.cloud.ai.dataagent.service.run.RunStore.Status status) {
+		if (!enabled || span == null || !span.isRecording()) {
+			return;
+		}
+		try {
+			span.setAttribute("data_agent.execution_status", status.name());
+			applyAccumulatedTokens(span, threadId);
+		}
+		catch (RuntimeException failure) {
+			log.warn("Segment observation failed ({})", failure.getClass().getSimpleName());
+		}
+		finally {
+			span.end();
+		}
+	}
+
 	public void endSpanSuccess(Span span, String threadId, String output) {
 		if (!enabled || span == null || !span.isRecording()) {
 			return;
@@ -268,7 +304,10 @@ public class LangfuseService {
 		if (threadId == null) {
 			return;
 		}
-		ROOT_SPANS.remove(threadId);
+		ROOT_SPANS.remove(threadId, span);
+		if (usesModelUsage()) {
+			return;
+		}
 		ACTIVE_NODE_ACCUMULATOR.remove(threadId);
 		long[] tokens = TOKEN_ACCUMULATOR.remove(threadId);
 		if (tokens != null) {

@@ -15,6 +15,9 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.vectorstore;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.ModelCallSource;
+import io.opentelemetry.context.Scope;
+
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
@@ -92,14 +95,16 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 			.filterExpression(filter)
 			.build();
 
-		if (dataAgentProperties.getVectorStore().isEnableHybridSearch() && hybridRetrievalStrategy.isPresent()) {
-			return hybridRetrievalStrategy.get().retrieve(hybridRequest);
+		try (Scope ignored = ModelCallSource.vectorQuery()) {
+			if (dataAgentProperties.getVectorStore().isEnableHybridSearch() && hybridRetrievalStrategy.isPresent()) {
+				return hybridRetrievalStrategy.get().retrieve(hybridRequest);
+			}
+			log.debug("Hybrid search is not enabled. use vector-search only");
+			List<Document> results = vectorStore.similaritySearch(hybridRequest.toVectorSearchRequest());
+			log.debug("Search completed with vectorType: {}, found {} documents for SearchRequest: {}",
+					searchRequest.getDocVectorType(), results.size(), searchRequest);
+			return results;
 		}
-		log.debug("Hybrid search is not enabled. use vector-search only");
-		List<Document> results = vectorStore.similaritySearch(hybridRequest.toVectorSearchRequest());
-		log.debug("Search completed with vectorType: {}, found {} documents for SearchRequest: {}",
-				searchRequest.getDocVectorType(), results.size(), searchRequest);
-		return results;
 
 	}
 
@@ -128,8 +133,10 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 	 */
 	private void addInBatches(List<Document> documents) {
 		int batchSize = Math.max(1, dataAgentProperties.getVectorStore().getWriteBatchSize());
-		for (int i = 0; i < documents.size(); i += batchSize) {
-			vectorStore.add(documents.subList(i, Math.min(documents.size(), i + batchSize)));
+		try (Scope ignored = ModelCallSource.OFFLINE_INDEXING.open()) {
+			for (int i = 0; i < documents.size(); i += batchSize) {
+				vectorStore.add(documents.subList(i, Math.min(documents.size(), i + batchSize)));
+			}
 		}
 	}
 
@@ -312,7 +319,9 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 			.filterExpression(filterExpression)
 			.similarityThreshold(threshold)
 			.build();
-		return vectorStore.similaritySearch(searchRequest);
+		try (Scope ignored = ModelCallSource.vectorQuery()) {
+			return vectorStore.similaritySearch(searchRequest);
+		}
 	}
 
 	@Override

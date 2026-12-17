@@ -1,0 +1,13 @@
+{
+  "currency": "USD",
+  "chat": [],
+  "embedding": [
+    {
+      "provider": "ollama",
+      "id": "qwen3-embedding:0.6b",
+      "baseUrl": "http://localhost:11434",
+      "keyEnv": null,
+      "price": null
+    }
+  ]
+}

@@ -32,6 +32,9 @@ public class GraphNodeResponse {
 
 	private String threadId;
 
+	@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+	private java.util.UUID runId;
+
 	@Builder.Default
 	private GraphEventType eventType = GraphEventType.NODE_OUTPUT;
 

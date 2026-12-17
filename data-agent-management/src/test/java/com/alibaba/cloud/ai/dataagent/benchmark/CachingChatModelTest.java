@@ -17,6 +17,7 @@ package com.alibaba.cloud.ai.dataagent.benchmark;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,6 +63,18 @@ class CachingChatModelTest {
 		assertEquals(0, second.getMisses());
 		assertEquals(100, second.getPromptTokens());
 		assertEquals(20, second.getCompletionTokens());
+		assertEquals(new BenchmarkRunInfo.ChatUsage(0, 0, 0, 100L, 20L, "incomplete"), first.usageSnapshot());
+		assertEquals(new BenchmarkRunInfo.ChatUsage(1, 100, 20, null, null, "incomplete"), second.usageSnapshot());
+	}
+
+	@Test
+	void missingUsageOnFreshResponseIsNotReportedAsZero() {
+		var delegate = mock(ChatModel.class);
+		when(delegate.call(any(Prompt.class)))
+			.thenReturn(new ChatResponse(Collections.singletonList(new Generation(new AssistantMessage("ok")))));
+		var model = new CachingChatModel(delegate, "m", dir);
+		model.call(new Prompt("q"));
+		assertEquals(new BenchmarkRunInfo.ChatUsage(0, 0, 0, null, null, "incomplete"), model.usageSnapshot());
 	}
 
 	@Test
@@ -69,6 +83,55 @@ class CachingChatModelTest {
 		CachingChatModel model = new CachingChatModel(delegate, "m", dir, true);
 		assertThrows(IllegalStateException.class, () -> model.call(new Prompt("q")));
 		verify(delegate, times(0)).call(any(Prompt.class));
+	}
+
+	@Test
+	void realCacheReadSeparatesReplayFromUnknownOrExplicitZero() {
+		var delegate = mock(ChatModel.class);
+		var prompt = new Prompt("q");
+		var result = List.of(new Generation(new AssistantMessage("ok")));
+		when(delegate.call(prompt)).thenReturn(new ChatResponse(result),
+				new ChatResponse(result, ChatResponseMetadata.builder().usage(new DefaultUsage(0, 0)).build()));
+		var a = new CachingChatModel(delegate, "m", dir, false, "provider-a|host-a", false);
+		var b = new CachingChatModel(delegate, "m", dir, false, "provider-a|host-b", false);
+		var c = new CachingChatModel(delegate, "m", dir, false, "provider-b|host-a", false);
+		assertNotEquals(a.key(prompt), b.key(prompt));
+		assertNotEquals(a.key(prompt), c.key(prompt));
+		a.call(prompt);
+		assertEquals(1, a.drainCacheStats().misses());
+		a.call(prompt);
+		var replay = a.drainCacheStats();
+		assertEquals(1, replay.hits());
+		assertEquals(0, replay.misses());
+		assertNull(replay.input());
+		assertNull(replay.output());
+		b.call(prompt);
+		b.call(prompt);
+		assertEquals(0L, b.drainCacheStats().input());
+		assertEquals(0, a.drainCacheStats().hits());
+		verify(delegate, times(2)).call(prompt);
+	}
+
+	@Test
+	void toolsWithDifferentSchemasAreIsolated() {
+		var callback = mock(org.springframework.ai.tool.ToolCallback.class);
+		when(callback.getToolMetadata()).thenReturn(org.springframework.ai.tool.metadata.ToolMetadata.builder().build());
+		var options = org.springframework.ai.openai.OpenAiChatOptions.builder().toolCallbacks(callback).build();
+		var prompt = new Prompt("q", options);
+		var model = new CachingChatModel(mock(ChatModel.class), "chat", dir);
+		var definition = org.springframework.ai.tool.definition.ToolDefinition.builder().name("probe").description("probe");
+		when(callback.getToolDefinition()).thenReturn(definition.inputSchema("{\"type\":\"string\"}").build());
+		String first = model.key(prompt);
+		when(callback.getToolDefinition()).thenReturn(definition.inputSchema("{\"type\":\"number\"}").build());
+		assertNotEquals(first, model.key(prompt));
+	}
+
+	@Test
+	void samplingOptionsCannotReplayEachOther() {
+		var model = new CachingChatModel(mock(ChatModel.class), "same", dir);
+		var cold = org.springframework.ai.openai.OpenAiChatOptions.builder().temperature(0.0).build();
+		var warm = org.springframework.ai.openai.OpenAiChatOptions.builder().temperature(0.7).build();
+		assertNotEquals(model.key(new Prompt("q", cold)), model.key(new Prompt("q", warm)));
 	}
 
 	@Test

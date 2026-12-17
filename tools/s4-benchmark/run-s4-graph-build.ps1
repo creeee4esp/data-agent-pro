@@ -42,13 +42,52 @@ Write-Host "S4-1 建图评测（核显嵌入 + ES 向量库）" -ForegroundColor
 Write-Host "项目目录: $root"
 
 # 1. JDK 与 PATH
-$jdk = 'C:\web\Java\jdk-17.0.10'
-if (Test-Path $jdk) { $env:JAVA_HOME = $jdk }
-$env:PATH = "C:\Windows\System32\WindowsPowerShell\v1.0;$env:PATH"
-if (-not $env:JAVA_HOME) {
-	Write-Host "找不到 JAVA_HOME，也没有 $jdk" -ForegroundColor Red
+# pom.xml 的 java.version 和 README 要求 JDK 17 或更新版本。
+$minimumJavaVersion = 17
+$javaCandidates = @(
+	if ($env:JAVA_HOME) {
+		Join-Path $env:JAVA_HOME 'bin\java.exe'
+	}
+	Get-Command java.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+		Select-Object -ExpandProperty Source
+)
+
+function Find-GraphBuildJavaHome {
+	foreach ($javaExe in ($javaCandidates | Select-Object -Unique)) {
+		if (-not (Test-Path -LiteralPath $javaExe -PathType Leaf)) { continue }
+		try {
+			# Java 将这些属性写到 stderr，Windows PowerShell 需要允许捕获该输出。
+			$ErrorActionPreference = 'Continue'
+			$settings = & $javaExe -XshowSettings:properties -version 2>&1 | Out-String
+			if ($LASTEXITCODE -ne 0) { continue }
+		}
+		catch {
+			continue
+		}
+
+		$version = [regex]::Match($settings, '(?m)^\s*java\.specification\.version\s*=\s*(\d+)\s*$')
+		if (-not $version.Success -or [int]$version.Groups[1].Value -lt $minimumJavaVersion) { continue }
+
+		# PATH 中的 java.exe 可能是转发程序，使用 JVM 报告的实际安装目录。
+		$javaHome = [regex]::Match($settings, '(?m)^\s*java\.home\s*=\s*(.+)$')
+		if ($javaHome.Success) {
+			$jdk = $javaHome.Groups[1].Value.Trim()
+			if ((Test-Path -LiteralPath (Join-Path $jdk 'bin\javac.exe') -PathType Leaf) -and
+				(Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe') -PathType Leaf)) {
+				return $jdk
+			}
+		}
+	}
+}
+
+$jdk = Find-GraphBuildJavaHome
+if (-not $jdk) {
+	Write-Host "未找到可用的 JDK $minimumJavaVersion 或更高版本。请将 JAVA_HOME 设置为 JDK 安装根目录（包含 bin\java.exe 和 bin\javac.exe），或将该 JDK 的 bin 加入 PATH 后重试。" -ForegroundColor Red
 	exit 1
 }
+$env:JAVA_HOME = $jdk
+$windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0'
+$env:PATH = "$(Join-Path $jdk 'bin');$windowsPowerShell;$env:PATH"
 Write-Host "JAVA_HOME: $env:JAVA_HOME"
 
 # 2. Elasticsearch 连通性
