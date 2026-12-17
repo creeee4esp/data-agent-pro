@@ -1,0 +1,21 @@
+# 本机开发环境（spring.profiles.active=local，默认）
+# 只写与 application.yml 不同的配置，其余沿用 application.yml。
+# 本机：MySQL 3306（root/root）、Elasticsearch 9201（9200 被 wslrelay 占用）、Ollama 11434。
+spring:
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://127.0.0.1:9201}
+  ai:
+    vectorstore:
+      type: elasticsearch
+      elasticsearch:
+        index-name: ${ELASTICSEARCH_INDEX_NAME:spring-ai-document-index}
+        dimensions: 1024
+        # 索引已存在时不会重建（数据已用评测缓存导入，见 DataAgent-notes/seed）
+        initialize-schema: true
+    alibaba:
+      data-agent:
+        schema-linking:
+          mode: ${DATA_AGENT_SCHEMA_LINKING_MODE:agentic}
+        vector-store:
+          embedding-dimension: 1024
+          enable-hybrid-search: true
