@@ -16,7 +16,7 @@
 
 \* 本机实测（笔记本，本地 MySQL）。三个 S2 档位通过 `extends: s2-base.yaml` 共享完全相同的核心表、核心数据、退化规则和题集，只有派生层广度和噪声表数量不同（控制变量）。
 
-题集：`questions/m0.jsonl`（10 道）、`questions/s2.jsonl`（72 道，含 m0 的 10 道，由 `questions/build_s2.py` 生成）。
+题集：`questions/m0.jsonl`（10 道）、`questions/s2.jsonl`（72 道，含 m0 的 10 道，由 `questions/build_s2.py` 生成）。 另有 `questions/s3.jsonl`（50 题，`questions/build_s3.py` 生成，独立于 s2，已有评测数字仍以 s2 为准）。
 
 ## 在新电脑上复现
 
@@ -83,6 +83,8 @@ python build_all.py --report         # 生成后输出统计报告和图表
 
 ```bash
 python questions/build_s2.py                          # 生成 questions/s2.jsonl（已提交到仓库，可跳过）
+python questions/build_s3.py                          # 生成 questions/s3.jsonl（50 题）
+python questions/validate_questions.py s3.jsonl --db enterprise_dw_m   # 执行校验 gold / alt，并与知识库 FAQ 比相似度
 python gen.py --config config/m0.yaml
 python gen.py --config config/s2-small.yaml
 python gen.py --config config/s2-medium.yaml
