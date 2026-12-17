@@ -216,4 +216,23 @@ class ElasticsearchVectorStoreExtensionIT {
 		return k;
 	}
 
+	@Test
+	void updateRecallFlagsSkipsDocumentsThatAlreadyHaveTheValue() throws Exception {
+		// 10 号已是 recall=true；11 号是没有 recall 字段的旧文档
+		assertThat(service.updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(10L, 11L), true))
+			.isEqualTo(1);
+		refresh();
+		assertThat(service.updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(10L, 11L), true))
+			.isZero();
+		assertThat(service.updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(10L), false))
+			.isEqualTo(1);
+		refresh();
+		assertThat(service.getDocumentsForAgent("1", "订单", DocumentMetadataConstant.BUSINESS_TERM, 10, 0.0))
+			.extracting(d -> ((Number) d.getMetadata().get(DocumentMetadataConstant.DB_BUSINESS_TERM_ID)).longValue())
+			.containsExactly(11L);
+	}
+
 }

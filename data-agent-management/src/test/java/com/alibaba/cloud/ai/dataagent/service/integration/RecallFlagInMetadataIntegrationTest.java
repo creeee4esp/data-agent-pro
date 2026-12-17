@@ -110,4 +110,17 @@ class RecallFlagInMetadataIntegrationTest {
 		return k;
 	}
 
+	@Test
+	void updateRecallFlags_updatesOnlyListedIds() {
+		int updated = service.updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(11L), true);
+
+		assertThat(updated).isEqualTo(1);
+		assertThat(search()).hasSize(2);
+
+		service.updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(10L, 11L), false);
+		assertThat(search()).isEmpty();
+	}
+
 }

@@ -15,9 +15,12 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.agent;
 
+import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.dto.ModelConfigDTO;
 import com.alibaba.cloud.ai.dataagent.entity.Agent;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
+import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
+import com.alibaba.cloud.ai.dataagent.entity.BusinessKnowledge;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
@@ -36,7 +39,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.ApplicationArguments;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -78,11 +81,12 @@ class AgentStartupInitializationTest {
 
 	@BeforeEach
 	void setUp() {
-		doAnswer(invocation -> {
+		// 部分用例不走 run()，这两个打桩用不到，设为 lenient
+		lenient().doAnswer(invocation -> {
 			invocation.<Runnable>getArgument(0).run();
 			return null;
 		}).when(executorService).execute(any(Runnable.class));
-		when(agentService.findByStatus("published")).thenReturn(List.of());
+		lenient().when(agentService.findByStatus("published")).thenReturn(List.of());
 		initialization = new AgentStartupInitialization(agentService, agentVectorStoreService, agentDatasourceService,
 				businessKnowledgeService, agentKnowledgeService, businessKnowledgeMapper, agentKnowledgeMapper,
 				modelConfigDataService, executorService);
@@ -141,6 +145,44 @@ class AgentStartupInitializationTest {
 		initialization.run(applicationArguments);
 
 		verify(agentDatasourceService).initializeSchemaForAgentWithDatasource(1L, 3, List.of("orders"));
+	}
+
+	@Test
+	void syncRecallFlags_updatesOncePerAgentTypeAndValueInsteadOfPerRow() {
+		when(agentVectorStoreService.supportsMetadataUpdate()).thenReturn(true);
+		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of(business(1L, 1L, 1, 0), business(2L, 1L, 1, 0),
+				business(3L, 1L, 0, 0), business(4L, 1L, 1, 1)));
+		when(agentKnowledgeMapper.selectForRecallSync())
+			.thenReturn(List.of(knowledge(20001, 1, 1), knowledge(20002, 1, 1), knowledge(5, 2, null)));
+
+		initialization.syncRecallFlags();
+
+		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(1L, 2L), true);
+		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(3L), false);
+		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.AGENT_KNOWLEDGE,
+				DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID, List.of(20001, 20002), true);
+		verify(agentVectorStoreService).updateRecallFlags("2", DocumentMetadataConstant.AGENT_KNOWLEDGE,
+				DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID, List.of(5), true);
+		verify(agentVectorStoreService, never()).updateMetadata(any(), any());
+	}
+
+	private static BusinessKnowledge business(Long id, Long agentId, Integer isRecall, Integer isDeleted) {
+		BusinessKnowledge k = new BusinessKnowledge();
+		k.setId(id);
+		k.setAgentId(agentId);
+		k.setIsRecall(isRecall);
+		k.setIsDeleted(isDeleted);
+		return k;
+	}
+
+	private static AgentKnowledge knowledge(Integer id, Integer agentId, Integer isRecall) {
+		AgentKnowledge k = new AgentKnowledge();
+		k.setId(id);
+		k.setAgentId(agentId);
+		k.setIsRecall(isRecall);
+		return k;
 	}
 
 }

@@ -15,7 +15,6 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.agent;
 
-import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.entity.Agent;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
@@ -29,8 +28,10 @@ import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import lombok.RequiredArgsConstructor;
@@ -96,29 +97,45 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 			return;
 		}
 		try {
-			int updated = 0;
+			// 按（智能体, 目标值）分组后批量更新，而不是每条知识发一次请求
+			Map<String, Map<Boolean, List<Object>>> businessGroups = new TreeMap<>();
 			for (var knowledge : businessKnowledgeMapper.selectAll()) {
 				if (knowledge.getIsDeleted() != null && knowledge.getIsDeleted() == 1) {
 					continue;
 				}
-				updated += agentVectorStoreService.updateMetadata(
-						Map.of(Constant.AGENT_ID, knowledge.getAgentId().toString(),
-								DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.BUSINESS_TERM,
-								DocumentMetadataConstant.DB_BUSINESS_TERM_ID, knowledge.getId()),
-						Map.of(DocumentMetadataConstant.RECALL, isRecalled(knowledge.getIsRecall())));
+				group(businessGroups, knowledge.getAgentId().toString(), isRecalled(knowledge.getIsRecall()),
+						knowledge.getId());
 			}
+			Map<String, Map<Boolean, List<Object>>> agentKnowledgeGroups = new TreeMap<>();
 			for (var knowledge : agentKnowledgeMapper.selectForRecallSync()) {
-				updated += agentVectorStoreService.updateMetadata(
-						Map.of(Constant.AGENT_ID, knowledge.getAgentId().toString(),
-								DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.AGENT_KNOWLEDGE,
-								DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID, knowledge.getId()),
-						Map.of(DocumentMetadataConstant.RECALL, isRecalled(knowledge.getIsRecall())));
+				group(agentKnowledgeGroups, knowledge.getAgentId().toString(), isRecalled(knowledge.getIsRecall()),
+						knowledge.getId());
 			}
+			int updated = syncGroups(businessGroups, DocumentMetadataConstant.BUSINESS_TERM,
+					DocumentMetadataConstant.DB_BUSINESS_TERM_ID)
+					+ syncGroups(agentKnowledgeGroups, DocumentMetadataConstant.AGENT_KNOWLEDGE,
+							DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID);
 			log.info("Recall flags synced to vector store: {} documents updated", updated);
 		}
 		catch (RuntimeException e) {
 			log.warn("Failed to sync recall flags to vector store: {}", e.getMessage());
 		}
+	}
+
+	private static void group(Map<String, Map<Boolean, List<Object>>> groups, String agentId, boolean recall,
+			Object id) {
+		groups.computeIfAbsent(agentId, k -> new TreeMap<>()).computeIfAbsent(recall, k -> new ArrayList<>()).add(id);
+	}
+
+	private int syncGroups(Map<String, Map<Boolean, List<Object>>> groups, String vectorType, String idKey) {
+		int updated = 0;
+		for (Map.Entry<String, Map<Boolean, List<Object>>> agent : groups.entrySet()) {
+			for (Map.Entry<Boolean, List<Object>> byValue : agent.getValue().entrySet()) {
+				updated += agentVectorStoreService.updateRecallFlags(agent.getKey(), vectorType, idKey,
+						byValue.getValue(), byValue.getKey());
+			}
+		}
+		return updated;
 	}
 
 	/** is_recall 为 null 时按召回处理（与数据库默认值 1 一致）。 */

@@ -28,6 +28,7 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.ai.vectorstore.filter.FilterExpressionTextParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.StandardEnvironment;
@@ -171,6 +172,39 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 		Filter.Expression filter = new FilterExpressionTextParser().parse(buildFilterExpressionString(match));
 		int updated = metadataDocumentRetriever.updateMetadata(vectorStore, filter, changes);
 		log.info("Updated metadata {} on {} documents matching {}", changes, updated, match);
+		return updated;
+	}
+
+	/** updateRecallFlags 每批的 id 数：ES 把条件展开成 query_string 子句，过多会报 too many clauses。 */
+	static final int RECALL_SYNC_BATCH_SIZE = 100;
+
+	@Override
+	public int updateRecallFlags(String agentId, String vectorType, String idKey, List<?> ids, boolean recall) {
+		Assert.hasText(agentId, "AgentId cannot be empty.");
+		Assert.hasText(vectorType, "VectorType cannot be empty.");
+		Assert.hasText(idKey, "IdKey cannot be empty.");
+		if (ids == null || ids.isEmpty()) {
+			return 0;
+		}
+		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		Map<String, Object> changes = Map.of(DocumentMetadataConstant.RECALL, recall);
+		int updated = 0;
+		for (int from = 0; from < ids.size(); from += RECALL_SYNC_BATCH_SIZE) {
+			List<?> batch = ids.subList(from, Math.min(from + RECALL_SYNC_BATCH_SIZE, ids.size()));
+			// 用 OR 连接 EQ 而不是 IN：SimpleVectorStore 把 IN 转成 SpEL 整数列表，和 Long 型 id 比较不相等
+			FilterExpressionBuilder.Op anyId = b.eq(idKey, batch.get(0));
+			for (int i = 1; i < batch.size(); i++) {
+				anyId = b.or(anyId, b.eq(idKey, batch.get(i)));
+			}
+			// 只改值不同的文档（包括还没有 recall 字段的旧文档），已一致的不重写
+			Filter.Expression filter = b
+				.and(b.and(b.eq(Constant.AGENT_ID, agentId), b.eq(DocumentMetadataConstant.VECTOR_TYPE, vectorType)),
+						b.and(b.group(anyId), b.ne(DocumentMetadataConstant.RECALL, recall)))
+				.build();
+			updated += metadataDocumentRetriever.updateMetadata(vectorStore, filter, changes);
+		}
+		log.info("Recall flag {} synced for {} {} items of agent {}: {} documents updated", recall, ids.size(),
+				vectorType, agentId, updated);
 		return updated;
 	}
 

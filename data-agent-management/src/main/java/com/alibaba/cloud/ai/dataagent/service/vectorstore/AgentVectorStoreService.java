@@ -86,4 +86,18 @@ public interface AgentVectorStoreService {
 	 */
 	int updateMetadata(Map<String, Object> match, Map<String, Object> changes);
 
+	/**
+	 * 把一批知识对应文档的召回开关设为 {@code recall}；已经是这个值的文档不会被改写。
+	 * <p>
+	 * 按 id 分批（每批 {@value AgentVectorStoreServiceImpl#RECALL_SYNC_BATCH_SIZE}
+	 * 个）发请求，用于启动时的批量同步。
+	 * @param agentId 智能体 id
+	 * @param vectorType 文档类型（业务知识或智能体知识）
+	 * @param idKey metadata 中知识 id 的字段名
+	 * @param ids 知识 id，类型要与写入 metadata 时一致
+	 * @param recall 目标值
+	 * @return 实际改写的文档数
+	 */
+	int updateRecallFlags(String agentId, String vectorType, String idKey, List<?> ids, boolean recall);
+
 }

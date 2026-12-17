@@ -36,6 +36,26 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 	private static final String UPDATE_SCRIPT = "for (entry in params.changes.entrySet()) "
 			+ "{ ctx._source.metadata[entry.getKey()] = entry.getValue(); }";
 
+	/**
+	 * 修正 Spring AI 1.1.2 对"不等于"的转换：原实现生成 {@code metadata.key: NOT value}，query_string
+	 * 无法解析。 这里改成 {@code (*:* NOT metadata.key:value)}，没有这个字段的文档也算"不等于"。
+	 */
+	static final class FilterConverter extends ElasticsearchAiSearchFilterExpressionConverter {
+
+		@Override
+		protected void doExpression(Filter.Expression expression, StringBuilder context) {
+			if (expression.type() == Filter.ExpressionType.NE) {
+				context.append("(*:* NOT ");
+				convertOperand(expression.left(), context);
+				convertOperand(expression.right(), context);
+				context.append(")");
+				return;
+			}
+			super.doExpression(expression, context);
+		}
+
+	}
+
 	@Override
 	public boolean supports(VectorStore vectorStore) {
 		return vectorStore instanceof ElasticsearchVectorStore;
@@ -57,7 +77,7 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 	@Override
 	public List<Document> findByFilter(VectorStore vectorStore, Filter.Expression filter, int limit) {
 		ElasticsearchVectorStore store = (ElasticsearchVectorStore) vectorStore;
-		String query = new ElasticsearchAiSearchFilterExpressionConverter().convertExpression(filter);
+		String query = new FilterConverter().convertExpression(filter);
 		try {
 			return client(store)
 				.search(search -> search.index(indexName(store))
@@ -85,7 +105,7 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 	@Override
 	public int updateMetadata(VectorStore vectorStore, Filter.Expression filter, Map<String, Object> changes) {
 		ElasticsearchVectorStore store = (ElasticsearchVectorStore) vectorStore;
-		String query = new ElasticsearchAiSearchFilterExpressionConverter().convertExpression(filter);
+		String query = new FilterConverter().convertExpression(filter);
 		Map<String, JsonData> params = new HashMap<>();
 		params.put("changes", JsonData.of(changes));
 		try {
