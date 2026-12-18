@@ -15,10 +15,13 @@
  */
 package com.alibaba.cloud.ai.dataagent.util;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.graph.action.AsyncEdgeAction;
 import com.alibaba.cloud.ai.graph.action.AsyncNodeAction;
+import com.alibaba.cloud.ai.graph.action.AsyncNodeActionWithConfig;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import io.opentelemetry.context.Scope;
 import lombok.AllArgsConstructor;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
@@ -39,8 +42,21 @@ public class NodeBeanUtil {
 		return context.getBean(clazz);
 	}
 
-	public <T extends NodeAction> AsyncNodeAction getNodeBeanAsync(Class<T> clazz) {
-		return AsyncNodeAction.node_async(getNodeBean(clazz));
+	/**
+	 * 节点执行期间，把该节点的 Langfuse span 设为 OTel 当前 span，节点里的大模型调用就能挂到它下面。
+	 * <p>
+	 * Graph 先调用监听器的 before()（创建节点 span），再在同一线程上调用这里的 apply()；同步节点在 apply() 返回前就执行完，
+	 * 所以作用域在同一线程内打开、关闭。
+	 */
+	public <T extends NodeAction> AsyncNodeActionWithConfig getNodeBeanAsync(Class<T> clazz) {
+		AsyncNodeAction action = AsyncNodeAction.node_async(getNodeBean(clazz));
+		return (state, config) -> {
+			try (Scope ignored = context.getBean(NodeTracingLifecycleListener.class)
+				.nodeContext(config)
+				.makeCurrent()) {
+				return action.apply(state);
+			}
+		};
 	}
 
 	public <T extends EdgeAction> EdgeAction getEdgeBean(Class<T> clazz) {

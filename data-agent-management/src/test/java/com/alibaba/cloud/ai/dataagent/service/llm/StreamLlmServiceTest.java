@@ -30,6 +30,8 @@ import org.springframework.ai.chat.model.ChatResponse;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
+import java.util.function.Consumer;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -66,6 +68,8 @@ class StreamLlmServiceTest {
 	private void stubPrompt() {
 		when(registry.getChatClient()).thenReturn(chatClient);
 		when(chatClient.prompt()).thenReturn(requestSpec);
+		// StreamLlmService 通过 advisor 参数把调用方的追踪上下文传给 LlmTracingAdvisor
+		when(requestSpec.advisors(any(Consumer.class))).thenReturn(requestSpec);
 	}
 
 	private void stubStreamingResponse() {

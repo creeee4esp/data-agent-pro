@@ -17,11 +17,13 @@ package com.alibaba.cloud.ai.dataagent.service.aimodelconfig;
 
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.dto.ModelConfigDTO;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.LlmTracingAdvisor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Slf4j
@@ -38,6 +40,16 @@ public class AiModelRegistry {
 
 	private volatile EmbeddingModel currentEmbeddingModel;
 
+	/**
+	 * 记录每次模型调用的 advisor; 测试里手动构造本类时可以没有
+	 */
+	private LlmTracingAdvisor llmTracingAdvisor;
+
+	@Autowired(required = false)
+	void setLlmTracingAdvisor(LlmTracingAdvisor llmTracingAdvisor) {
+		this.llmTracingAdvisor = llmTracingAdvisor;
+	}
+
 	// =========================================================
 	// 1. 获取 ChatClient (懒加载 + 缓存)
 	// =========================================================
@@ -51,7 +63,11 @@ public class AiModelRegistry {
 						if (config != null) {
 							ChatModel chatModel = modelFactory.createChatModel(config);
 							// 核心：基于新 Model 创建新 Client，彻底消除旧参数缓存
-							currentChatClient = ChatClient.builder(chatModel).build();
+							ChatClient.Builder builder = ChatClient.builder(chatModel);
+							if (llmTracingAdvisor != null) {
+								builder.defaultAdvisors(llmTracingAdvisor);
+							}
+							currentChatClient = builder.build();
 						}
 					}
 					catch (Exception e) {

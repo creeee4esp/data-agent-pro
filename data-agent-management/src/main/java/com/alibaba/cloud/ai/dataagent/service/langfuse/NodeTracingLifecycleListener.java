@@ -22,6 +22,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -50,23 +51,6 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 	private static final AttributeKey<String> ATTR_NODE_ID = AttributeKey.stringKey("data_agent.node_id");
 
 	private static final AttributeKey<Long> ATTR_NODE_ATTEMPT = AttributeKey.longKey("data_agent.node_attempt");
-
-	private static final AttributeKey<Long> GEN_AI_PROMPT_TOKENS = AttributeKey.longKey("gen_ai.usage.prompt_tokens");
-
-	private static final AttributeKey<Long> GEN_AI_COMPLETION_TOKENS = AttributeKey
-		.longKey("gen_ai.usage.completion_tokens");
-
-	private static final AttributeKey<Long> GEN_AI_TOTAL_TOKENS = AttributeKey.longKey("gen_ai.usage.total_tokens");
-
-	/**
-	 * Langfuse v4 识别此属性把 span 归类为 observation 类型（{@code ObservationTypeMapper}）。 取值
-	 * {@code generation} 时该 span 被视为 LLM 生成，token 用量会作为 Usage 徽章上浮到 span 头部（否则只藏在
-	 * metadata 里）。仅对确有 token 的节点标记，无 LLM 调用的节点保持普通 span。
-	 */
-	private static final AttributeKey<String> LANGFUSE_OBSERVATION_TYPE = AttributeKey
-		.stringKey("langfuse.observation.type");
-
-	private static final String OBSERVATION_TYPE_GENERATION = "generation";
 
 	/** 单个 attribute 值的上限，避免超长 SQL/schema 把 span 撑爆 */
 	private static final int MAX_ATTRIBUTE_CHARS = 8_000;
@@ -119,9 +103,6 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			// 为失败判定拍快照：记录本次执行开始时各 output key 的值
 			Map<String, Object> snapshot = NodeIoRegistry.extractOutputs(nodeId, state);
 
-			// 该 attempt 专属的 token 累加器；FluxUtil 按 threadId 找到它并累加
-			LangfuseService.registerActiveAccumulator(threadId);
-
 			activeNodes.computeIfAbsent(threadId, k -> new ArrayDeque<>()).push(new ActiveNode(nodeId, span, snapshot));
 			// Ownership is now held by activeNodes and transferred to after/onError.
 			span = null;
@@ -150,7 +131,6 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		try {
 			Map<String, Object> outputs = NodeIoRegistry.extractOutputs(nodeId, state);
 			active.span().setAttribute(OUTPUT_VALUE, render(outputs));
-			applyNodeTokens(active.span(), threadId);
 
 			if (producedNewOutput(active.outputSnapshot(), outputs)) {
 				active.span().setStatus(StatusCode.OK);
@@ -180,7 +160,6 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 
 		try {
 			active.span().setAttribute(OUTPUT_VALUE, render(NodeIoRegistry.extractOutputs(nodeId, state)));
-			applyNodeTokens(active.span(), threadId);
 			if (ex != null) {
 				active.span().recordException(ex);
 				active.span().setStatus(StatusCode.ERROR, ex.getClass().getSimpleName() + ": " + ex.getMessage());
@@ -195,6 +174,19 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		finally {
 			active.span().end();
 		}
+	}
+
+	/**
+	 * 返回"当前节点 span 作为当前 span"的上下文，供节点执行期间使用（见 {@code NodeBeanUtil#getNodeBeanAsync}）。
+	 * <p>
+	 * 节点内调用大模型时，{@link LlmTracingAdvisor} 会把 generation span 挂在这个上下文下面。没有进行中的节点
+	 * span（Langfuse 未启用、没有 threadId）时返回 {@link Context#current()}，即什么都不改变。
+	 */
+	public Context nodeContext(RunnableConfig config) {
+		String threadId = threadId(config);
+		Deque<ActiveNode> stack = threadId == null ? null : activeNodes.get(threadId);
+		ActiveNode active = stack == null ? null : stack.peek();
+		return active == null ? Context.current() : Context.current().with(active.span());
 	}
 
 	/**
@@ -238,7 +230,7 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			}
 		}
 		attemptCounters.keySet().removeIf(key -> key.startsWith(threadId + "#"));
-		LangfuseService.discardAccumulators(threadId);
+		LangfuseService.forgetRootSpan(threadId);
 	}
 
 	/**
@@ -257,18 +249,6 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 			}
 		}
 		return false;
-	}
-
-	private void applyNodeTokens(Span span, String threadId) {
-		long[] tokens = LangfuseService.takeActiveAccumulator(threadId);
-		// 无 LLM 调用的节点（如 PlanExecutorNode）没有 token，属预期情况
-		if (tokens != null && (tokens[0] > 0 || tokens[1] > 0)) {
-			// 标记为 generation，使 token 在 Langfuse 面板上作为 Usage 徽章显示
-			span.setAttribute(LANGFUSE_OBSERVATION_TYPE, OBSERVATION_TYPE_GENERATION);
-			span.setAttribute(GEN_AI_PROMPT_TOKENS, tokens[0]);
-			span.setAttribute(GEN_AI_COMPLETION_TOKENS, tokens[1]);
-			span.setAttribute(GEN_AI_TOTAL_TOKENS, tokens[0] + tokens[1]);
-		}
 	}
 
 	/**

@@ -94,23 +94,22 @@ class NodeTracingLifecycleListenerTest {
 
 		config = RunnableConfig.builder().threadId(THREAD_ID).build();
 
-		LangfuseService.discardAccumulators(THREAD_ID);
+		LangfuseService.forgetRootSpan(THREAD_ID);
 	}
 
 	@AfterEach
 	void tearDown() {
-		LangfuseService.discardAccumulators(THREAD_ID);
+		LangfuseService.forgetRootSpan(THREAD_ID);
 		rootSpan.end();
 		tracerProvider.close();
 	}
 
 	@Test
-	void singleExecution_recordsInputOutputAttemptAndTokens() {
+	void singleExecution_recordsInputOutputAndAttempt() {
 		Map<String, Object> before = Map.of(INPUT_KEY, "查一下销量", MULTI_TURN_CONTEXT, "(无)");
 		listener.before(INTENT_RECOGNITION_NODE, before, config, 1L);
 
 		// 模拟节点内 LLM 流式产出 token
-		LangfuseService.accumulateTokens(THREAD_ID, 120, 30);
 
 		Map<String, Object> after = new HashMap<>(before);
 		after.put(INTENT_RECOGNITION_NODE_OUTPUT, "DATA_ANALYSIS");
@@ -120,10 +119,9 @@ class NodeTracingLifecycleListenerTest {
 		assertEquals(INTENT_RECOGNITION_NODE, span.getName());
 		assertEquals(StatusCode.OK, span.getStatus().getStatusCode());
 		assertEquals(1L, span.getAttributes().get(ATTEMPT));
-		assertEquals(120L, span.getAttributes().get(PROMPT_TOKENS));
-		assertEquals(150L, span.getAttributes().get(TOTAL_TOKENS));
-		// 有 token 的节点标记为 generation，使 token 在面板上作为 Usage 徽章显示
-		assertEquals("generation", span.getAttributes().get(OBSERVATION_TYPE));
+		// token 不记在节点上（由节点内的 generation span 记录），节点是普通 span
+		assertNull(span.getAttributes().get(OBSERVATION_TYPE));
+		assertNull(span.getAttributes().get(TOTAL_TOKENS));
 		// 输入只含该节点声明的 key，不含后续节点的输出
 		assertTrue(span.getAttributes().get(INPUT_VALUE).contains("查一下销量"));
 		assertTrue(span.getAttributes().get(OUTPUT_VALUE).contains("DATA_ANALYSIS"));
@@ -158,20 +156,18 @@ class NodeTracingLifecycleListenerTest {
 	}
 
 	/**
-	 * 本 Issue 的核心：同一节点重试两次要产生两个独立子 span，attempt 递增，且 token 各自独立不合并。
+	 * 本 Issue 的核心：同一节点重试两次要产生两个独立子 span，attempt 递增（每次重试里的模型调用各自挂在对应的子 span 下）。
 	 */
 	@Test
-	void tworetries_produceTwoSpansWithIndependentAttemptAndTokens() {
+	void tworetries_produceTwoSpansWithIndependentAttempt() {
 		Map<String, Object> state = new HashMap<>(Map.of(SQL_GENERATE_COUNT, 0));
 
 		listener.before(SQL_GENERATE_NODE, state, config, 1L);
-		LangfuseService.accumulateTokens(THREAD_ID, 2000, 0);
 		state.put(SQL_GENERATE_OUTPUT, "SELECT 1");
 		listener.after(SQL_GENERATE_NODE, state, config, 2L);
 
 		listener.before(SQL_GENERATE_NODE, state, config, 3L);
 		// 重试 prompt 膨胀：带上了失败 SQL 和错误信息
-		LangfuseService.accumulateTokens(THREAD_ID, 5000, 0);
 		state.put(SQL_GENERATE_OUTPUT, "SELECT 2");
 		listener.after(SQL_GENERATE_NODE, state, config, 4L);
 
@@ -179,9 +175,6 @@ class NodeTracingLifecycleListenerTest {
 		assertEquals(2, spans.size());
 		assertEquals(1L, spans.get(0).getAttributes().get(ATTEMPT));
 		assertEquals(2L, spans.get(1).getAttributes().get(ATTEMPT));
-		// 关键：不是 7000/7000，而是各自独立——否则无法区分「2000×2」和「2000+5000」
-		assertEquals(2000L, spans.get(0).getAttributes().get(PROMPT_TOKENS));
-		assertEquals(5000L, spans.get(1).getAttributes().get(PROMPT_TOKENS));
 	}
 
 	/**
@@ -307,7 +300,6 @@ class NodeTracingLifecycleListenerTest {
 		});
 
 		assertTrue(nodeSpans().isEmpty());
-		assertNull(LangfuseService.takeActiveAccumulator(THREAD_ID));
 	}
 
 	@Test
@@ -347,7 +339,7 @@ class NodeTracingLifecycleListenerTest {
 	 * 无 LLM 调用的节点（{@code PlanExecutorNode}）没有 token，span 仍须正常结束且不带 token 属性。
 	 */
 	@Test
-	void nodeWithoutLlmCall_endsSpanWithoutTokenAttributes() {
+	void nodeSpan_neverCarriesTokenAttributes() {
 		Map<String, Object> state = new HashMap<>(Map.of(PLANNER_NODE_OUTPUT, "plan"));
 
 		listener.before(PLAN_EXECUTOR_NODE, state, config, 1L);
@@ -399,14 +391,12 @@ class NodeTracingLifecycleListenerTest {
 	@Test
 	void discardThread_endsDanglingSpansAndClearsState() {
 		listener.before(SQL_EXECUTE_NODE, Map.of(SQL_GENERATE_OUTPUT, "SELECT 1"), config, 1L);
-		LangfuseService.accumulateTokens(THREAD_ID, 10, 10);
 
 		listener.discardThread(THREAD_ID);
 
 		SpanData span = onlyNodeSpan();
 		assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
 		assertTrue(span.getStatus().getDescription().contains("disconnected"));
-		assertNull(LangfuseService.takeActiveAccumulator(THREAD_ID));
 	}
 
 	/**
@@ -467,23 +457,6 @@ class NodeTracingLifecycleListenerTest {
 		assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
 		assertTrue(span.getStatus().getDescription().contains("Run ended"));
 		assertFalse(span.getStatus().getDescription().contains("disconnected"));
-		assertNull(LangfuseService.takeActiveAccumulator(THREAD_ID));
-	}
-
-	/**
-	 * 只有 completion token 而 prompt token 为 0（部分 provider 的流式响应会这样），仍须记录。
-	 */
-	@Test
-	void completionOnlyTokensAreStillRecorded() {
-		Map<String, Object> state = new HashMap<>();
-		listener.before(SQL_GENERATE_NODE, state, config, 1L);
-		LangfuseService.accumulateTokens(THREAD_ID, 0, 250);
-		state.put(SQL_GENERATE_OUTPUT, "SELECT 1");
-		listener.after(SQL_GENERATE_NODE, state, config, 2L);
-
-		SpanData span = onlyNodeSpan();
-		assertEquals(0L, span.getAttributes().get(PROMPT_TOKENS));
-		assertEquals(250L, span.getAttributes().get(TOTAL_TOKENS));
 	}
 
 	/**
@@ -602,35 +575,6 @@ class NodeTracingLifecycleListenerTest {
 		assertEquals(PLAN_EXECUTOR_NODE, spans.get(0).getName());
 	}
 
-	/**
-	 * token 全为 0 时不应写 token 属性——0 是"没调用 LLM"，与"调用了但用了 0 token"在面板上应无区别。
-	 */
-	@Test
-	void zeroTokensAreNotRecordedAsAttributes() {
-		Map<String, Object> state = new HashMap<>();
-		listener.before(SQL_GENERATE_NODE, state, config, 1L);
-		LangfuseService.accumulateTokens(THREAD_ID, 0, 0);
-		state.put(SQL_GENERATE_OUTPUT, "SELECT 1");
-		listener.after(SQL_GENERATE_NODE, state, config, 2L);
-
-		assertNull(onlyNodeSpan().getAttributes().get(PROMPT_TOKENS));
-	}
-
-	/**
-	 * onError 时也要把该 attempt 已消耗的 token 写进 span——失败前烧掉的 token 同样需要可见。
-	 */
-	@Test
-	void onError_stillRecordsTokensConsumedBeforeFailure() {
-		listener.before(SQL_GENERATE_NODE, Map.of(), config, 1L);
-		LangfuseService.accumulateTokens(THREAD_ID, 800, 200);
-
-		listener.onError(SQL_GENERATE_NODE, Map.of(), new IllegalStateException("mid-stream failure"), config);
-
-		SpanData span = onlyNodeSpan();
-		assertEquals(800L, span.getAttributes().get(PROMPT_TOKENS));
-		assertEquals(1000L, span.getAttributes().get(TOTAL_TOKENS));
-	}
-
 	@Test
 	void onErrorWithoutBefore_isIgnored() {
 		assertDoesNotThrow(() -> listener.onError(HUMAN_FEEDBACK_NODE, Map.of(), new RuntimeException("x"), config));
@@ -699,24 +643,18 @@ class NodeTracingLifecycleListenerTest {
 		listener.before(SQL_GENERATE_NODE, stateA, config, 1L);
 		listener.before(SQL_GENERATE_NODE, stateB, otherConfig, 1L);
 
-		LangfuseService.accumulateTokens(THREAD_ID, 300, 0);
-		LangfuseService.accumulateTokens(otherThread, 6, 0);
-
 		stateA.put(SQL_GENERATE_OUTPUT, "A");
 		stateB.put(SQL_GENERATE_OUTPUT, "B");
 		listener.after(SQL_GENERATE_NODE, stateA, config, 2L);
 		listener.after(SQL_GENERATE_NODE, stateB, otherConfig, 2L);
 
 		otherRoot.end();
-		LangfuseService.discardAccumulators(otherThread);
 
 		// 两个 span 可能在同一时钟刻度内开始，按开始时间排序不稳定：按父 span（各自线程的根 span）区分
 		List<SpanData> spans = nodeSpans();
 		if (spans.get(0).getParentSpanId().equals(otherRoot.getSpanContext().getSpanId())) {
 			spans = Arrays.asList(spans.get(1), spans.get(0));
 		}
-		assertEquals(300L, spans.get(0).getAttributes().get(PROMPT_TOKENS));
-		assertEquals(6L, spans.get(1).getAttributes().get(PROMPT_TOKENS));
 		// 各自的 attempt 都从 1 开始，没有互相影响
 		assertEquals(1L, spans.get(0).getAttributes().get(ATTEMPT));
 		assertEquals(1L, spans.get(1).getAttributes().get(ATTEMPT));
@@ -756,6 +694,22 @@ class NodeTracingLifecycleListenerTest {
 		List<SpanData> spans = nodeSpans();
 		assertEquals(1, spans.size(), () -> "expected exactly one node span but got " + spans.size());
 		return spans.get(0);
+	}
+
+	@Test
+	void nodeContext_containsTheActiveNodeSpan() {
+		listener.before(INTENT_RECOGNITION_NODE, Map.of(INPUT_KEY, "q"), config, 1L);
+
+		Span current = Span.fromContext(listener.nodeContext(config));
+		listener.after(INTENT_RECOGNITION_NODE, Map.of(INTENT_RECOGNITION_NODE_OUTPUT, "x"), config, 2L);
+
+		assertEquals(onlyNodeSpan().getSpanId(), current.getSpanContext().getSpanId());
+	}
+
+	@Test
+	void nodeContext_withoutActiveNode_returnsCurrentContext() {
+		assertSame(io.opentelemetry.context.Context.current(), listener.nodeContext(config));
+		assertSame(io.opentelemetry.context.Context.current(), listener.nodeContext(null));
 	}
 
 	/** 把导出的 span 收进内存列表，避免为测试新增 opentelemetry-sdk-testing 依赖 */

@@ -15,8 +15,15 @@
  */
 package com.alibaba.cloud.ai.dataagent.util;
 
+import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Context;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,12 +60,34 @@ class NodeBeanUtilTest {
 	void testGetNodeBeanAsync() {
 		TestNodeAction expected = new TestNodeAction();
 		when(context.getBean(TestNodeAction.class)).thenReturn(expected);
+		NodeTracingLifecycleListener listener = mock(NodeTracingLifecycleListener.class);
+		when(context.getBean(NodeTracingLifecycleListener.class)).thenReturn(listener);
+		when(listener.nodeContext(any())).thenReturn(Context.current());
 
 		assertEquals(java.util.Map.of(),
 				nodeBeanUtil.getNodeBeanAsync(TestNodeAction.class)
-					.apply(new com.alibaba.cloud.ai.graph.OverAllState())
+					.apply(new com.alibaba.cloud.ai.graph.OverAllState(), RunnableConfig.builder().build())
 					.join());
 		verify(context).getBean(TestNodeAction.class);
+	}
+
+	/** 节点执行期间，监听器给出的节点 span 是 OTel 当前 span；执行完恢复原来的上下文。 */
+	@Test
+	void getNodeBeanAsync_runsNodeWithNodeSpanAsCurrent() {
+		Span nodeSpan = Span.wrap(SpanContext.create("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331",
+				TraceFlags.getSampled(), TraceState.getDefault()));
+		SpanCapturingNodeAction action = new SpanCapturingNodeAction();
+		when(context.getBean(SpanCapturingNodeAction.class)).thenReturn(action);
+		NodeTracingLifecycleListener listener = mock(NodeTracingLifecycleListener.class);
+		when(context.getBean(NodeTracingLifecycleListener.class)).thenReturn(listener);
+		when(listener.nodeContext(any())).thenReturn(Context.current().with(nodeSpan));
+
+		nodeBeanUtil.getNodeBeanAsync(SpanCapturingNodeAction.class)
+			.apply(new com.alibaba.cloud.ai.graph.OverAllState(), RunnableConfig.builder().threadId("t").build())
+			.join();
+
+		assertEquals(nodeSpan.getSpanContext(), action.seen.getSpanContext());
+		assertFalse(Span.current().getSpanContext().isValid());
 	}
 
 	@Test
@@ -86,6 +115,18 @@ class NodeBeanUtilTest {
 
 		@Override
 		public java.util.Map<String, Object> apply(com.alibaba.cloud.ai.graph.OverAllState state) {
+			return java.util.Map.of();
+		}
+
+	}
+
+	static class SpanCapturingNodeAction implements NodeAction {
+
+		Span seen;
+
+		@Override
+		public java.util.Map<String, Object> apply(com.alibaba.cloud.ai.graph.OverAllState state) {
+			seen = Span.current();
 			return java.util.Map.of();
 		}
 
