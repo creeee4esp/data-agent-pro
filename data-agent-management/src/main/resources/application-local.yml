@@ -19,3 +19,8 @@ spring:
         vector-store:
           embedding-dimension: 1024
           enable-hybrid-search: true
+        # Langfuse（本机 WSL 里自部署，端口 3001）：本地默认开启
+        # key 不放这里：写在被 git 忽略的 data-agent-management/config/application-local.yml
+        langfuse:
+          enabled: ${LANGFUSE_ENABLED:true}
+          host: ${LANGFUSE_HOST:http://localhost:3001}

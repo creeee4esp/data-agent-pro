@@ -93,3 +93,6 @@ id_ed25519*
 *.pyc
 tools/**/.cache/
 tools/**/models/
+
+# 本机配置覆盖（Langfuse key 等），Spring Boot 从工作目录 config/ 自动读取
+/data-agent-management/config/
