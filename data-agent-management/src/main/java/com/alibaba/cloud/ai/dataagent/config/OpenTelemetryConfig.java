@@ -69,7 +69,7 @@ public class OpenTelemetryConfig {
 		String encodedAuth = Base64.getEncoder().encodeToString(auth.getBytes(StandardCharsets.UTF_8));
 
 		OtlpHttpSpanExporter spanExporter = OtlpHttpSpanExporter.builder()
-			.setEndpoint(host + "/api/public/otel/v1/traces")
+			.setEndpoint(host + "/api/public/otel/v1/traces") // Langfuse接收OTel数据的地址
 			.addHeader("Authorization", "Basic " + encodedAuth)
 			.setTimeout(10, TimeUnit.SECONDS)
 			.build();
@@ -78,12 +78,17 @@ public class OpenTelemetryConfig {
 			.merge(Resource.create(Attributes.of(AttributeKey.stringKey("service.name"), SERVICE_NAME)));
 
 		tracerProvider = SdkTracerProvider.builder()
-			.addSpanProcessor(BatchSpanProcessor.builder(spanExporter)
-				.setScheduleDelay(1, TimeUnit.SECONDS)
-				.setMaxExportBatchSize(100)
-				.build())
+			.addSpanProcessor(BatchSpanProcessor.builder(spanExporter)// 后台批量发送，不阻塞业务
+				.setScheduleDelay(1, TimeUnit.SECONDS) // 每1秒发送一次
+				.setMaxExportBatchSize(100) // 每批最多100个span
+				.build()) // 对外提供一个Tracer bean 名字叫langfuseTracer
 			.setResource(resource)
 			.build();
+
+		/**
+		 * Exporter: 负责把数据发出去,这里发到Langfuse SpanProcessor: 决定什么时候发,这里用的是Batch, 在后台异步批量发送
+		 * Tracer: 业务代码用来创建span的对象 langfuse.enabled=false时返回一个"空实现", 创建的span什么都不做
+		 */
 
 		OpenTelemetrySdk openTelemetrySdk = OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build();
 
