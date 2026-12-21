@@ -148,6 +148,23 @@ class GraphControllerTest {
 		assertNull(response.getText());
 	}
 
+	/** 客户端断开时只停这条连接对应的任务：把本次请求的 sink 交给 GraphService 比对。 */
+	@Test
+	void streamSearch_clientCancel_reportsDisconnectWithItsOwnSink() {
+		stubResponseHeaders();
+		ArgumentCaptor<Sinks.Many> sinkCaptor = ArgumentCaptor.forClass(Sinks.Many.class);
+		doNothing().when(graphService).graphStreamProcess(sinkCaptor.capture(), any(GraphRequest.class));
+
+		StepVerifier
+			.create(graphController.streamSearch("agent-1", "conversation-1", "thread-9", "q", false, null, false,
+					false, serverHttpResponse))
+			.thenCancel()
+			.verify(Duration.ofSeconds(2));
+
+		verify(graphService).clientDisconnected("thread-9", sinkCaptor.getValue());
+		verify(graphService, never()).stopStreamProcessing(anyString());
+	}
+
 	@Test
 	void stopStream_withRunId_stopsExactGraphRun() {
 		graphController.stopStream("conversation-4", "run-4");

@@ -355,6 +355,54 @@ class GraphServiceImplTest {
 		verify(multiTurnContextManager).discardPending("unknown-thread");
 	}
 
+	/** 同一 threadId 换了新连接（比如人工审核后恢复执行）：旧连接迟到的断开事件不能停掉新任务。 */
+	@Test
+	void clientDisconnected_staleSink_doesNotStopCurrentRun() throws Exception {
+		stubStreamDependencies();
+		GraphRequest request = GraphRequest.builder()
+			.agentId("1")
+			.conversationId("conversation-stale")
+			.threadId("thread-stale")
+			.query("test query")
+			.build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> current = Sinks.many().multicast().onBackpressureBuffer();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> stale = Sinks.many().multicast().onBackpressureBuffer();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.never());
+		graphService.graphStreamProcess(current, request);
+
+		graphService.clientDisconnected(request.getThreadId(), stale);
+
+		verify(multiTurnContextManager, never()).discardPending("conversation-stale");
+		verify(nodeTracingLifecycleListener, never()).discardThread(request.getThreadId());
+	}
+
+	@Test
+	void clientDisconnected_currentSink_stopsRun() throws Exception {
+		stubStreamDependencies();
+		GraphRequest request = GraphRequest.builder()
+			.agentId("1")
+			.conversationId("conversation-current")
+			.threadId("thread-current")
+			.query("test query")
+			.build();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().multicast().onBackpressureBuffer();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.never());
+		graphService.graphStreamProcess(sink, request);
+
+		graphService.clientDisconnected(request.getThreadId(), sink);
+
+		verify(multiTurnContextManager).discardPending("conversation-current");
+		verify(nodeTracingLifecycleListener).discardThread(request.getThreadId());
+	}
+
+	@Test
+	void clientDisconnected_nullOrUnknownThread_doesNothing() {
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().multicast().onBackpressureBuffer();
+		assertDoesNotThrow(() -> graphService.clientDisconnected(null, sink));
+		assertDoesNotThrow(() -> graphService.clientDisconnected("unknown-thread", sink));
+		verify(nodeTracingLifecycleListener, never()).discardThread("unknown-thread");
+	}
+
 	@Test
 	void stopStreamProcessing_existingThread_cleansUp() throws Exception {
 		stubStreamDependencies();

@@ -152,6 +152,19 @@ public class GraphServiceImpl implements GraphService {
 	}
 
 	@Override
+	public void clientDisconnected(String threadId, Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink) {
+		if (!StringUtils.hasText(threadId)) {
+			return;
+		}
+		StreamContext context = streamContextMap.get(threadId);
+		if (context == null || context.getSink() != sink) {
+			log.info("Ignoring disconnect of a stale stream for threadId: {}", threadId);
+			return;
+		}
+		stopStreamProcessing(threadId);
+	}
+
+	@Override
 	public void stopStreamProcessingByConversationId(String conversationId) {
 		if (!StringUtils.hasText(conversationId)) {
 			return;

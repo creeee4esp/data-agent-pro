@@ -50,6 +50,15 @@ public interface GraphService {
 	void stopStreamProcessing(String threadId);
 
 	/**
+	 * 客户端断开了某条 SSE 连接：只有这条连接正是该 threadId 当前任务的连接时才停止任务。
+	 * <p>
+	 * 同一 threadId 可能先后有多条连接（比如人工审核后恢复执行），旧连接迟到的断开事件不能停掉新任务。
+	 * @param threadId 任务 ID
+	 * @param sink 断开的那条连接对应的 sink
+	 */
+	void clientDisconnected(String threadId, Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink);
+
+	/**
 	 * 停止指定会话当前仍在运行的图任务。用于客户端尚未收到 threadId 时的取消兜底。
 	 * @param conversationId 会话ID
 	 */
