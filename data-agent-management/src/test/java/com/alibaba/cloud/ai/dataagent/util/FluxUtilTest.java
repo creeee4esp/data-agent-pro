@@ -15,16 +15,30 @@
  */
 package com.alibaba.cloud.ai.dataagent.util;
 
+import com.alibaba.cloud.ai.graph.OverAllState;
+import com.alibaba.cloud.ai.graph.action.NodeAction;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Scope;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluxUtilTest {
+
+	/** 代表"节点 span"的假 span：只要 SpanContext 有效即可，不需要 SDK。 */
+	private static final Span NODE_SPAN = Span.wrap(SpanContext.create("0af7651916cd43dd8448eb211c80319c",
+			"b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault()));
 
 	@Test
 	void cascadeFlux_simple_concatenatesFluxes() {
@@ -130,6 +144,49 @@ class FluxUtilTest {
 		Flux<String> result = FluxUtil.cascadeFlux(origin, nextFunc, aggregator);
 
 		StepVerifier.create(result).expectNext("single").expectNext("processed:single").verifyComplete();
+	}
+
+	/** 节点结束后才执行的结果处理（可能调用模型修复 JSON）要带上节点的上下文，即使在别的线程上执行。 */
+	@Test
+	void createStreamingGenerator_resultMapperRunsWithCallerContext() {
+		AtomicReference<Span> seen = new AtomicReference<>();
+		Flux<?> generator;
+		try (Scope ignored = NODE_SPAN.makeCurrent()) {
+			generator = FluxUtil.createStreamingGenerator(TestNode.class, new OverAllState(),
+					Flux.just(ChatResponseUtil.createResponse("x")), Flux.empty(), Flux.empty(), text -> {
+						seen.set(Span.current());
+						return Map.of();
+					});
+		}
+		generator.subscribeOn(Schedulers.boundedElastic()).collectList().block();
+
+		assertEquals(NODE_SPAN.getSpanContext(), seen.get().getSpanContext());
+		assertFalse(Span.current().getSpanContext().isValid());
+	}
+
+	/** 第二段流在第一段结束后才创建（可能再调用模型），要带上调用 cascadeFlux 时的上下文。 */
+	@Test
+	void cascadeFlux_nextFluxFuncRunsWithCallerContext() {
+		AtomicReference<Span> seen = new AtomicReference<>();
+		Flux<String> result;
+		try (Scope ignored = NODE_SPAN.makeCurrent()) {
+			result = FluxUtil.cascadeFlux(Flux.just("a"), (String combined) -> {
+				seen.set(Span.current());
+				return Flux.just(combined);
+			}, flux -> flux.collect(StringBuilder::new, StringBuilder::append).map(StringBuilder::toString));
+		}
+		result.subscribeOn(Schedulers.boundedElastic()).collectList().block();
+
+		assertEquals(NODE_SPAN.getSpanContext(), seen.get().getSpanContext());
+	}
+
+	static class TestNode implements NodeAction {
+
+		@Override
+		public Map<String, Object> apply(OverAllState state) {
+			return Map.of();
+		}
+
 	}
 
 }

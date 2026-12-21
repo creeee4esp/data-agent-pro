@@ -15,7 +15,15 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.nl2sql;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Scope;
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import com.alibaba.cloud.ai.dataagent.dto.prompt.SemanticConsistencyDTO;
@@ -38,10 +46,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.model.ChatResponse;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -50,6 +60,10 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class Nl2SqlServiceImplTest {
+
+	/** 代表"节点 span"的假 span：只要 SpanContext 有效即可，不需要 SDK。 */
+	private static final Span NODE_SPAN = Span.wrap(SpanContext.create("0af7651916cd43dd8448eb211c80319c",
+			"b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault()));
 
 	@Mock
 	private LlmService llmService;
@@ -189,6 +203,28 @@ class Nl2SqlServiceImplTest {
 				Arguments.of("multiline sql", "```sql\n  SELECT *\n  FROM users\n  WHERE id = 1\n```",
 						"SELECT *\n  FROM users\n  WHERE id = 1"),
 				Arguments.of("multiple blocks", "```sql\nSELECT 1\n```\ntext\n```sql\nSELECT 2\n```", "SELECT 1"));
+	}
+
+	/** 选表结果在流结束后才解析（解析失败会调用模型修复），要在调用 fineSelect 时的节点上下文里执行。 */
+	@Test
+	void fineSelect_parseCallbackRunsUnderCallerContext() throws Exception {
+		when(llmService.callUser(anyString())).thenReturn(Flux.just(ChatResponseUtil.createResponse("[\"orders\"]")));
+		AtomicReference<Span> seen = new AtomicReference<>();
+		when(jsonParseUtil.tryConvertToObject(anyString(), any(TypeReference.class))).thenAnswer(inv -> {
+			seen.set(Span.current());
+			return List.of("orders");
+		});
+		SchemaDTO schema = new SchemaDTO();
+		schema.setTable(new ArrayList<>());
+
+		Flux<ChatResponse> flux;
+		try (Scope ignored = NODE_SPAN.makeCurrent()) {
+			flux = nl2SqlService.fineSelect(schema, "q", "", null, null, dto -> {
+			});
+		}
+		flux.subscribeOn(Schedulers.boundedElastic()).collectList().block();
+
+		assertThat(seen.get().getSpanContext()).isEqualTo(NODE_SPAN.getSpanContext());
 	}
 
 }

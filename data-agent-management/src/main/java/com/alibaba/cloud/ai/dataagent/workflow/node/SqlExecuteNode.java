@@ -46,6 +46,7 @@ import com.alibaba.cloud.ai.dataagent.util.PlanProcessUtil;
 import com.alibaba.cloud.ai.dataagent.util.StateUtil;
 import com.alibaba.cloud.ai.graph.GraphResponse;
 import com.alibaba.cloud.ai.graph.OverAllState;
+import io.opentelemetry.context.Context;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import java.time.Duration;
@@ -149,9 +150,10 @@ public class SqlExecuteNode implements NodeAction {
 					dbAccessor, result))
 			.subscribeOn(Schedulers.boundedElastic());
 
-		Flux<ChatResponse> executionFlux = sqlExecution
-			.flatMapMany(executed -> Flux.concat(baseResultResponses(executed.resultSet()),
-					chartUpdateResponses(state, executed.resultSet())))
+		// SQL 在别的线程上执行完后才生成图表配置（会调用模型）：带上节点的追踪上下文
+		Context node = Context.current();
+		Flux<ChatResponse> executionFlux = sqlExecution.flatMapMany(node.wrapFunction(executed -> Flux
+			.concat(baseResultResponses(executed.resultSet()), chartUpdateResponses(state, executed.resultSet()))))
 			.onErrorResume(e -> {
 				String errorMessage = e.getMessage();
 				log.error("SQL execution failed - SQL as follows: \n {} \n ", sqlQuery, e);
@@ -238,7 +240,9 @@ public class SqlExecuteNode implements NodeAction {
 			return Mono.empty();
 		}
 
-		return Mono.defer(() -> {
+		// 订阅时在别的线程上执行：带上调用方的追踪上下文
+		Context caller = Context.current();
+		return Mono.defer(caller.wrapSupplier(() -> {
 			try {
 				// 获取用户查询
 				String userQuery = StateUtil.getCanonicalQuery(state);
@@ -290,7 +294,7 @@ public class SqlExecuteNode implements NodeAction {
 			catch (Exception e) {
 				return Mono.error(e);
 			}
-		}).onErrorResume(e -> {
+		})).onErrorResume(e -> {
 			log.warn("Failed to generate optional chart config, keeping table result: {}", e.getMessage());
 			return Mono.empty();
 		});

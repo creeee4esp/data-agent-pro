@@ -24,6 +24,7 @@ import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.util.*;
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.opentelemetry.context.Context;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -166,7 +167,8 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 			else {
 				nextFlux = Flux.empty();
 			}
-			return nextFlux.doOnComplete(() -> {
+			// 选表结果在流结束后才解析（失败时会调用模型修复 JSON）：带上节点的追踪上下文
+			return nextFlux.doOnComplete(Context.current().wrap(() -> {
 				if (!content.trim().isEmpty()) {
 					String jsonContent = MarkdownParserUtil.extractText(content);
 					List<String> tableList;
@@ -197,7 +199,7 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 					}
 				}
 				dtoConsumer.accept(schemaDTO);
-			});
+			}));
 		}, flux -> flux.map(ChatResponseUtil::getText)
 			.collect(StringBuilder::new, StringBuilder::append)
 			.map(StringBuilder::toString));

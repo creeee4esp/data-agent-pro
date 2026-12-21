@@ -25,6 +25,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
+import io.opentelemetry.context.Scope;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -68,6 +73,10 @@ import reactor.core.publisher.Sinks;
 
 @ExtendWith(MockitoExtension.class)
 class SqlExecuteNodeTest {
+
+	/** 代表"节点 span"的假 span：只要 SpanContext 有效即可，不需要 SDK。 */
+	private static final Span NODE_SPAN = Span.wrap(SpanContext.create("0af7651916cd43dd8448eb211c80319c",
+			"b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault()));
 
 	private static final String TEST_PLAN_JSON = """
 			{
@@ -376,6 +385,33 @@ class SqlExecuteNodeTest {
 		assertEquals("table", payloads.get(0).getDisplayStyle().getType());
 		assertEquals("bar", payloads.get(payloads.size() - 1).getDisplayStyle().getType());
 		assertEquals(SqlRetryDto.empty(), execution.finalResult().get(SQL_REGENERATE_REASON));
+	}
+
+	/** 图表配置那次模型调用发生在 SQL 执行之后的另一个线程上，仍要在节点的上下文里发起（才能挂到节点 span 下）。 */
+	@Test
+	void apply_chartConfigLlmCallRunsUnderNodeContext() throws Exception {
+		OverAllState state = createTestState();
+		setupBasicState(state);
+		setupBasicMocks();
+		ResultSetBO resultSetBO = new ResultSetBO();
+		resultSetBO.setData(new ArrayList<>(List.of(Map.of("name", "Alice"))));
+		when(accessor.executeSqlAndReturnObject(any(), any())).thenReturn(resultSetBO);
+		when(properties.isEnableSqlResultChart()).thenReturn(true);
+		when(properties.getEnrichSqlResultTimeout()).thenReturn(1000L);
+		AtomicReference<Span> seen = new AtomicReference<>();
+		when(llmService.call(anyString(), anyString(), eq(DisplayStyleBO.class))).thenAnswer(inv -> {
+			seen.set(Span.current());
+			return Flux.just(ChatResponseUtil.createPureResponse("{\"type\":\"bar\"}"));
+		});
+		when(llmService.toStringFlux(any())).thenCallRealMethod();
+
+		Map<String, Object> output;
+		try (Scope ignored = NODE_SPAN.makeCurrent()) {
+			output = sqlExecuteNode.apply(state);
+		}
+		execute(output, SQL_EXECUTE_NODE_OUTPUT);
+
+		assertEquals(NODE_SPAN.getSpanContext(), seen.get().getSpanContext());
 	}
 
 	@Test

@@ -20,6 +20,7 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
+import io.opentelemetry.context.Context;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -54,7 +55,8 @@ public final class FluxUtil {
 		Mono<R> aggregatedResult = aggregator.apply(cachedOrigin).cache();
 
 		// 构建完整流
-		Flux<T> secondFlux = aggregatedResult.flatMapMany(nextFluxFunc);
+		// 第二段流在第一段结束后才在别的线程上创建，可能再调用模型：带上调用方（节点）的追踪上下文
+		Flux<T> secondFlux = aggregatedResult.flatMapMany(Context.current().wrapFunction(nextFluxFunc));
 
 		return preFlux.concatWith(cachedOrigin).concatWith(middleFlux).concatWith(secondFlux).concatWith(endFlux);
 	}
@@ -137,7 +139,9 @@ public final class FluxUtil {
 			.map(response -> GraphResponse.of(new StreamingOutput<>(response.getResult().getOutput(), response,
 					nodeName, "", state, OutputType.from(true, nodeName))));
 
-		return streamingFlux.concatWith(Mono.fromSupplier(() -> GraphResponse.done(resultSupplier.get())))
+		// 结果处理在流结束后才执行（可能调用模型修复 JSON），此时已不在节点 apply() 里：带上节点的追踪上下文
+		Supplier<Map<String, Object>> inNode = Context.current().wrapSupplier(resultSupplier);
+		return streamingFlux.concatWith(Mono.fromSupplier(() -> GraphResponse.done(inNode.get())))
 			.onErrorResume(error -> Flux.just(GraphResponse.error(error)));
 	}
 
