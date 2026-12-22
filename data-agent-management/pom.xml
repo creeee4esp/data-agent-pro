@@ -521,6 +521,8 @@
                             </includes>
                             <excludes>
                                 <exclude>**/*LiveIT.java</exclude>
+                                <!-- 评测需要 MySQL / ES / Ollama，端到端评测还会调用付费模型；只用 -Dtest=... 单独运行 -->
+                                <exclude>**/benchmark/**/*IT.java</exclude>
                             </excludes>
                         </configuration>
                         <executions>
