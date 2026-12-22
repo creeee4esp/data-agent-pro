@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { TextType, type GraphNodeResponse } from '../services/graph/index';
-import { pausedNodeLabel, removeInterruptedStep } from './pauseResume';
+import { pausedNodeLabel, removeStepsFrom } from './pauseResume';
 
 function event(stepId: string, text: string): GraphNodeResponse {
 	return {
@@ -33,24 +33,26 @@ function event(stepId: string, text: string): GraphNodeResponse {
 }
 
 describe('pause / resume helpers', () => {
-	it('removes only the interrupted step', () => {
+	it('drops the given step and everything after it', () => {
 		const blocks = [
-			[event('PlannerNode-7', 'plan')],
-			[event('SqlGenerateNode-8', 'SEL'), event('SqlGenerateNode-8', 'ECT')],
+			[event('QueryEnhanceNode-2', 'q')],
+			[event('PlannerNode-3', 'plan')],
+			[event('SqlGenerateNode-4', 'SEL'), event('SqlGenerateNode-4', 'ECT')],
 		];
 
-		const result = removeInterruptedStep(blocks, 'SqlGenerateNode-8');
+		const result = removeStepsFrom(blocks, 'PlannerNode-3');
 
 		expect(result).toHaveLength(1);
-		expect(result[0]?.[0]?.stepId).toBe('PlannerNode-7');
-		expect(blocks).toHaveLength(2);
+		expect(result[0]?.[0]?.stepId).toBe('QueryEnhanceNode-2');
+		expect(blocks).toHaveLength(3);
+		expect(removeStepsFrom(blocks, 'SqlGenerateNode-4')).toHaveLength(2);
 	});
 
-	it('keeps everything when the interrupted node had no output yet', () => {
+	it('keeps everything when there is no step to drop', () => {
 		const blocks = [[event('PlannerNode-7', 'plan')]];
 
-		expect(removeInterruptedStep(blocks, undefined)).toEqual(blocks);
-		expect(removeInterruptedStep(blocks, 'SqlGuardNode-9')).toEqual(blocks);
+		expect(removeStepsFrom(blocks, undefined)).toEqual(blocks);
+		expect(removeStepsFrom(blocks, 'SqlGuardNode-9')).toEqual(blocks);
 	});
 
 	it('labels known nodes in Chinese and passes unknown ones through', () => {

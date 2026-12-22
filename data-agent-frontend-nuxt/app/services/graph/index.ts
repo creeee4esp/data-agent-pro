@@ -78,6 +78,8 @@ export enum GraphEventType {
   PAUSED = "PAUSED",
   /** 恢复请求找不到暂停记录（已超时或已作废） */
   PAUSE_EXPIRED = "PAUSE_EXPIRED",
+  /** 恢复开始：nodeName 从哪个节点重跑，stepId 从哪一步开始删（含），text 回退原因，threadId 之后使用的 ID */
+  RESUMED = "RESUMED",
 }
 
 /** 暂停请求的结果 */

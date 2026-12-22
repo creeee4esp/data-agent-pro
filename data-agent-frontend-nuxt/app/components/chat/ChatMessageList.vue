@@ -144,6 +144,11 @@
 					</div>
 				</template>
 
+				<!-- ── Streaming: rewind notice ───────────────────────── -->
+				<div v-if="store.isStreaming && store.resumeNotice" class="resume-notice">
+					<v-icon size="14" class="mr-1">mdi-undo-variant</v-icon>{{ store.resumeNotice }}
+				</div>
+
 				<!-- ── Streaming: Workflow Timeline ──────────────────── -->
 				<div
 					v-if="(store.isStreaming || store.paused) && store.nodeBlocks.length > 0"
@@ -398,6 +403,18 @@ watch(
 	max-width: 100% !important;
 	flex: 1;
 	min-width: 0;
+}
+
+.resume-notice {
+	display: flex;
+	align-items: center;
+	margin: 0 0 8px 46px;
+	padding: 6px 12px;
+	background: #eff6ff;
+	border: 1px solid #bfdbfe;
+	border-radius: 8px;
+	font-size: 12.5px;
+	color: #1e40af;
 }
 
 /* ── Thinking dots ───────────────────────────────────────────────────────────── */

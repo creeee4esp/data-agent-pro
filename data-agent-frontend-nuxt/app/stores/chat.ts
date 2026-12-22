@@ -37,7 +37,8 @@ import { resolveActiveDatasource } from '~/utils/datasourceSelection';
 import { applyReportContent } from '~/utils/reportTimeline';
 import {
 	type PausedRunInfo,
-	removeInterruptedStep,
+	pausedNodeLabel,
+	removeStepsFrom,
 } from '~/utils/pauseResume';
 
 export type Datasource = BaseDatasource & { isActive?: boolean };
@@ -78,6 +79,8 @@ export const useChatStore = defineStore('chat', () => {
 	const isPausing = ref(false);
 	/** 暂停面板上的提示信息（例如"现在还不能暂停"） */
 	const pauseNotice = ref('');
+	/** 恢复时路由的决定，例如"从「制定计划」重新开始：…"；本轮结束时清空 */
+	const resumeNotice = ref('');
 
 	// ── Request options ─────────────────────────────────────────────────────────
 	const requestOptions = ref<ChatRequestOptions>({
@@ -369,6 +372,7 @@ export const useChatStore = defineStore('chat', () => {
 		lastRequest.value = reusableRequest;
 		isStreaming.value = true;
 		pauseNotice.value = '';
+		if (!request.resume) resumeNotice.value = '';
 		nodeBlocks.value = [...initialBlocks];
 
 		sessionState.isStreaming = true;
@@ -454,6 +458,36 @@ export const useChatStore = defineStore('chat', () => {
 					pauseExpired = true;
 					return;
 				}
+				if (response.eventType === GraphEventType.RESUMED) {
+					// 回退时从目标步骤起的输出都会重跑：先删掉
+					sessionState.nodeBlocks = removeStepsFrom(
+						sessionState.nodeBlocks,
+						response.stepId || undefined,
+					);
+					currentStepId = null;
+					currentBlockIndex = -1;
+					const reason = response.text?.trim();
+					if (reason) {
+						const notice = `从「${pausedNodeLabel(response.nodeName)}」重新开始：${reason}`;
+						if (currentSession.value?.id === sessionId) resumeNotice.value = notice;
+						const noticeMsg: ChatMessage = {
+							sessionId,
+							role: 'assistant',
+							content: notice,
+							messageType: 'text',
+						};
+						const saved = await chatService
+							.saveMessage(sessionId, noticeMsg)
+							.catch((e) => {
+								console.error(e);
+								return null;
+							});
+						if (saved && currentSession.value?.id === sessionId)
+							currentMessages.value.push(saved);
+					}
+					scheduleViewSync();
+					return;
+				}
 
 				const responseStepId =
 					response.stepId || `${response.nodeName}:${response.attempt || 1}`;
@@ -492,6 +526,7 @@ export const useChatStore = defineStore('chat', () => {
 			async (error: Error) => {
 				console.error('Stream error:', error);
 				flushPendingSync();
+				if (currentSession.value?.id === sessionId) resumeNotice.value = '';
 
 				if (sessionState.nodeBlocks.length > 0) {
 					const msg: ChatMessage = {
@@ -529,6 +564,7 @@ export const useChatStore = defineStore('chat', () => {
 			},
 			async () => {
 				flushPendingSync();
+				if (currentSession.value?.id === sessionId) resumeNotice.value = '';
 				const pausedResponse = pausedEvent as GraphNodeResponse | null;
 				if (pausedResponse) {
 					// 暂停：保留已有的输出，不保存时间线（恢复跑完后一起保存）
@@ -716,7 +752,8 @@ export const useChatStore = defineStore('chat', () => {
 		if (!info || !session || !lastRequest.value) return;
 		const sessionState = getSessionState(session.id);
 		const text = steerText.trim().slice(0, 2000);
-		const blocks = removeInterruptedStep(sessionState.nodeBlocks, info.stepId);
+		// 不在这里删输出：要删哪些由后端的 RESUMED 事件决定（可能回退到更早的步骤）
+		const blocks = [...sessionState.nodeBlocks];
 		clearPaused();
 
 		if (text) {
@@ -811,6 +848,7 @@ export const useChatStore = defineStore('chat', () => {
 		steerContent,
 		isPausing,
 		pauseNotice,
+		resumeNotice,
 		requestOptions,
 		reportFormat,
 		showReportFullscreen,

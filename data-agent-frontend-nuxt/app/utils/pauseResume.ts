@@ -54,13 +54,14 @@ export function pausedNodeLabel(node: string | undefined): string {
 }
 
 /**
- * 恢复时去掉被打断节点那半截输出：删除第一条事件的 stepId 等于 stepId 的那一段。
- * stepId 为空表示被打断的节点还没输出内容，原样返回。
+ * 恢复时（收到 RESUMED）删掉从 stepId 那一步开始（含）到末尾的所有输出：回退时这些步骤都会重跑。
+ * stepId 为空或找不到时原样返回。
  */
-export function removeInterruptedStep(
+export function removeStepsFrom(
 	blocks: GraphNodeResponse[][],
 	stepId: string | undefined,
 ): GraphNodeResponse[][] {
 	if (!stepId) return [...blocks];
-	return blocks.filter((block) => block[0]?.stepId !== stepId);
+	const index = blocks.findIndex((block) => block[0]?.stepId === stepId);
+	return index < 0 ? [...blocks] : blocks.slice(0, index);
 }
