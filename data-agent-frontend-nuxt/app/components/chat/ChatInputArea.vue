@@ -127,6 +127,15 @@
 
 			<div class="action-bar-right">
 				<v-btn
+					v-if="store.isStreaming && !store.showHumanFeedback"
+					class="pause-btn"
+					:disabled="store.isPausing"
+					@click="handlePause"
+				>
+					<v-icon size="16">mdi-pause</v-icon>
+					{{ store.isPausing ? '暂停中…' : '暂停' }}
+				</v-btn>
+				<v-btn
 					v-if="!store.isStreaming"
 					class="send-btn"
 					:disabled="!inputText.trim() || store.showHumanFeedback"
@@ -141,6 +150,32 @@
 				</v-btn>
 			</div>
 		</div>
+		<div v-if="store.pauseNotice && !store.paused" class="pause-notice">{{ store.pauseNotice }}</div>
+
+		<!-- Paused panel -->
+		<Transition name="slide-up">
+			<div v-if="store.paused" class="paused-panel">
+				<div class="feedback-header paused-header">
+					<v-icon color="primary" size="16" class="mr-1">mdi-pause-circle-outline</v-icon>
+					<span>已暂停：停在「{{ pausedNodeLabel(store.paused.node) }}」</span>
+				</div>
+				<textarea
+					v-model="store.steerContent"
+					class="feedback-textarea paused-textarea"
+					rows="2"
+					:maxlength="MAX_STEER_TEXT_LENGTH"
+					placeholder="补充你的要求，例如：销售额要扣掉退款（可留空直接继续）"
+				/>
+				<div class="feedback-actions">
+					<v-btn class="feedback-btn feedback-btn--resume" @click="handleResume">
+						<v-icon size="14" class="mr-1">mdi-play</v-icon>继续
+					</v-btn>
+					<v-btn class="feedback-btn feedback-btn--reject" @click="handleAbandon">
+						<v-icon size="14" class="mr-1">mdi-close</v-icon>放弃
+					</v-btn>
+				</div>
+			</div>
+		</Transition>
 
 		<!-- Human Feedback Panel -->
 		<Transition name="slide-up">
@@ -170,6 +205,7 @@
 
 <script setup lang="ts">
 import { useChatStore } from '~/stores/chat';
+import { MAX_STEER_TEXT_LENGTH, pausedNodeLabel } from '~/utils/pauseResume';
 
 const store = useChatStore();
 const inputText = ref('');
@@ -236,6 +272,22 @@ async function handleStop() {
 	} catch (e) {
 		console.error('停止失败', e);
 	}
+}
+
+async function handlePause() {
+	await store.pauseRun();
+}
+
+async function handleResume() {
+	try {
+		await store.resumeRun(store.steerContent);
+	} catch (e) {
+		console.error('继续失败', e);
+	}
+}
+
+async function handleAbandon() {
+	await store.abandonPaused();
 }
 
 function closeMenus() {
@@ -480,6 +532,47 @@ onUnmounted(() => document.removeEventListener('click', closeMenus));
 }
 .stop-btn:hover {
 	background: #dc2626;
+}
+
+/* ── Pause button / panel ────────────────────────────────────────────────────── */
+.action-bar-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.pause-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 18px;
+	background: white;
+	color: #2563eb;
+	border: 1px solid #93c5fd;
+	border-radius: 24px;
+	font-size: 14px;
+	font-weight: 600;
+}
+.pause-notice {
+	margin-top: 6px;
+	font-size: 12px;
+	color: #b45309;
+}
+.paused-panel {
+	margin-top: 10px;
+	background: #eff6ff;
+	border: 1px solid #bfdbfe;
+	border-radius: 10px;
+	padding: 12px 14px;
+}
+.paused-header {
+	color: #1e40af;
+}
+.paused-textarea {
+	border-color: #bfdbfe;
+}
+.feedback-btn--resume {
+	background: #2563eb;
+	color: white;
 }
 
 /* ── Human feedback ──────────────────────────────────────────────────────────── */

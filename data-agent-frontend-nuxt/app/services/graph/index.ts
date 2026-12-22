@@ -38,6 +38,10 @@ export interface GraphRequest {
   rejectedPlan: boolean;
   /** 是否仅执行 NL2SQL */
   nl2sqlOnly: boolean;
+  /** 恢复一次被用户暂停的运行（threadId 必填） */
+  resume?: boolean;
+  /** 恢复时用户补充的提示，可为空 */
+  steerText?: string;
 }
 
 /**
@@ -70,6 +74,20 @@ export enum GraphEventType {
   NODE_OUTPUT = "NODE_OUTPUT",
   FINAL_ANSWER = "FINAL_ANSWER",
   HUMAN_FEEDBACK_REQUIRED = "HUMAN_FEEDBACK_REQUIRED",
+  /** 用户暂停了运行：nodeName 是被打断的节点 id，stepId 是它已输出的那段内容 */
+  PAUSED = "PAUSED",
+  /** 恢复请求找不到暂停记录（已超时或已作废） */
+  PAUSE_EXPIRED = "PAUSE_EXPIRED",
+}
+
+/** 暂停请求的结果 */
+export interface PauseRunResult {
+  /** HTTP 状态：200 已暂停，404 不在运行，409 暂时无法暂停 */
+  httpStatus: number;
+  /** PAUSED / NOT_RUNNING / AWAITING_HUMAN_FEEDBACK / NOT_PAUSABLE */
+  status?: string;
+  node?: string;
+  stepId?: string;
 }
 
 /**
@@ -125,6 +143,12 @@ class GraphService {
 
     if (request.humanFeedbackContent) {
       params.append("humanFeedbackContent", request.humanFeedbackContent);
+    }
+    if (request.resume) {
+      params.append("resume", "true");
+      if (request.steerText) {
+        params.append("steerText", request.steerText);
+      }
     }
 
     const url = `${API_BASE_URL}/stream/search?${params.toString()}`;
@@ -206,6 +230,37 @@ class GraphService {
         throw new Error(`Failed to stop graph run: HTTP ${response.status}`);
       }
     };
+  }
+
+  /**
+   * @description 暂停正在运行的图。成功后这次运行的 SSE 会收到 PAUSED 事件并结束
+   * @param {string} threadId - Graph 运行 ID
+   */
+  async pauseRun(threadId: string): Promise<PauseRunResult> {
+    const response = await fetch(
+      `${API_BASE_URL}/stream/pause?${new URLSearchParams({ threadId }).toString()}`,
+      { method: "POST" },
+    );
+    let body: Partial<PauseRunResult> = {};
+    try {
+      body = await response.json();
+    } catch {
+      /* 没有响应体 */
+    }
+    return { ...body, httpStatus: response.status };
+  }
+
+  /**
+   * @description 放弃一次已暂停的运行（页面关闭时也可用：keepalive）
+   * @param {string} conversationId - 会话 ID
+   * @param {string} threadId - Graph 运行 ID
+   */
+  async stopRun(conversationId: string, threadId: string): Promise<void> {
+    const params = new URLSearchParams({ conversationId, threadId });
+    await fetch(`${API_BASE_URL}/stream/stop?${params.toString()}`, {
+      method: "POST",
+      keepalive: true,
+    });
   }
 }
 

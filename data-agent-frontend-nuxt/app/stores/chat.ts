@@ -35,6 +35,10 @@ import datasourceService, {
 } from '~/services/datasource/index';
 import { resolveActiveDatasource } from '~/utils/datasourceSelection';
 import { applyReportContent } from '~/utils/reportTimeline';
+import {
+	type PausedRunInfo,
+	removeInterruptedStep,
+} from '~/utils/pauseResume';
 
 export type Datasource = BaseDatasource & { isActive?: boolean };
 
@@ -64,6 +68,16 @@ export const useChatStore = defineStore('chat', () => {
 	const showHumanFeedback = ref(false);
 	const lastRequest = ref<GraphRequest | null>(null);
 	const feedbackContent = ref('');
+
+	// ── Pause / resume state ────────────────────────────────────────────────────
+	/** 当前暂停中的运行；不持久化，刷新页面后暂停作废 */
+	const paused = ref<PausedRunInfo | null>(null);
+	/** 暂停面板里用户正在写的提示 */
+	const steerContent = ref('');
+	/** 暂停请求已发出、还没收到结果 */
+	const isPausing = ref(false);
+	/** 暂停面板上的提示信息（例如"现在还不能暂停"） */
+	const pauseNotice = ref('');
 
 	// ── Request options ─────────────────────────────────────────────────────────
 	const requestOptions = ref<ChatRequestOptions>({
@@ -249,6 +263,10 @@ export const useChatStore = defineStore('chat', () => {
 	}
 
 	async function selectSession(session: ChatSession) {
+		// 切换会话：暂停中的运行作废
+		if (paused.value && currentSession.value?.id !== session.id) {
+			await abandonPaused(false);
+		}
 		// Save current session state
 		if (currentSession.value) {
 			saveViewToState(currentSession.value.id, { isStreaming, nodeBlocks });
@@ -296,6 +314,8 @@ export const useChatStore = defineStore('chat', () => {
 	// ── Message send & stream ───────────────────────────────────────────────────
 	async function sendMessage(query: string) {
 		if (!currentSession.value) return;
+		// 暂停期间发新问题：后端会作废暂停的运行，前端这里清掉暂停状态
+		clearPaused();
 
 		const needsTitle =
 			!currentSession.value.title || currentSession.value.title === '新会话';
@@ -329,7 +349,10 @@ export const useChatStore = defineStore('chat', () => {
 		await _sendGraphRequest(request);
 	}
 
-	async function _sendGraphRequest(request: GraphRequest) {
+	async function _sendGraphRequest(
+		request: GraphRequest,
+		initialBlocks: GraphNodeResponse[][] = [],
+	) {
 		const session = currentSession.value;
 		if (!session) return;
 
@@ -337,13 +360,20 @@ export const useChatStore = defineStore('chat', () => {
 		const sessionTitle = session.title;
 		const sessionState = getSessionState(sessionId);
 
-		lastRequest.value = request;
+		// resume / steerText 只对这一次请求有效，不能被之后的人工反馈请求带上
+		const reusableRequest: GraphRequest = {
+			...request,
+			resume: undefined,
+			steerText: undefined,
+		};
+		lastRequest.value = reusableRequest;
 		isStreaming.value = true;
-		nodeBlocks.value = [];
+		pauseNotice.value = '';
+		nodeBlocks.value = [...initialBlocks];
 
 		sessionState.isStreaming = true;
-		sessionState.nodeBlocks = [];
-		sessionState.lastRequest = request;
+		sessionState.nodeBlocks = [...initialBlocks];
+		sessionState.lastRequest = reusableRequest;
 		sessionState.htmlReportContent = '';
 		sessionState.htmlReportSize = 0;
 		sessionState.markdownReportContent = '';
@@ -354,6 +384,8 @@ export const useChatStore = defineStore('chat', () => {
 		let currentBlockIndex = -1;
 		let finalReply: string | null = null;
 		let awaitingHumanFeedback = false;
+		let pausedEvent: GraphNodeResponse | null = null;
+		let pauseExpired = false;
 
 		let viewSyncRafId: number | null = null;
 		function scheduleViewSync() {
@@ -412,6 +444,14 @@ export const useChatStore = defineStore('chat', () => {
 				}
 				if (response.eventType === GraphEventType.HUMAN_FEEDBACK_REQUIRED) {
 					awaitingHumanFeedback = true;
+					return;
+				}
+				if (response.eventType === GraphEventType.PAUSED) {
+					pausedEvent = response;
+					return;
+				}
+				if (response.eventType === GraphEventType.PAUSE_EXPIRED) {
+					pauseExpired = true;
 					return;
 				}
 
@@ -489,6 +529,27 @@ export const useChatStore = defineStore('chat', () => {
 			},
 			async () => {
 				flushPendingSync();
+				const pausedResponse = pausedEvent as GraphNodeResponse | null;
+				if (pausedResponse) {
+					// 暂停：保留已有的输出，不保存时间线（恢复跑完后一起保存）
+					sessionState.isStreaming = false;
+					currentStepId = null;
+					await closeStream();
+					sessionState.closeStream = null;
+					if (currentSession.value?.id === sessionId) {
+						isStreaming.value = false;
+						isReportStreaming.value = false;
+						streamingReportContent.value = '';
+						paused.value = {
+							threadId: pausedResponse.threadId,
+							node: pausedResponse.nodeName,
+							stepId: pausedResponse.stepId || undefined,
+						};
+						pauseNotice.value = '';
+						watchPageHide(sessionId, pausedResponse.threadId);
+					}
+					return;
+				}
 				if (sessionState.nodeBlocks.length > 0) {
 					const timelineMsg: ChatMessage = {
 						sessionId,
@@ -515,6 +576,18 @@ export const useChatStore = defineStore('chat', () => {
 					};
 					await chatService
 						.saveMessage(sessionId, replyMessage)
+						.catch((e) => console.error(e));
+				}
+
+				if (pauseExpired) {
+					const expiredMsg: ChatMessage = {
+						sessionId,
+						role: 'assistant',
+						content: '暂停已过期，请重新提问。',
+						messageType: 'warning',
+					};
+					await chatService
+						.saveMessage(sessionId, expiredMsg)
 						.catch((e) => console.error(e));
 				}
 
@@ -579,6 +652,128 @@ export const useChatStore = defineStore('chat', () => {
 		}
 	}
 
+	// ── Pause / resume ──────────────────────────────────────────────────────────
+	/** 暂停中的运行属于哪个会话 */
+	let pausedSessionId: string | null = null;
+	let pageHideHandler: (() => void) | null = null;
+
+	/** 暂停期间关闭或刷新页面：按停止处理，让后端立即删除 checkpoint（R5） */
+	function watchPageHide(sessionId: string, threadId: string) {
+		unwatchPageHide();
+		pausedSessionId = sessionId;
+		if (typeof window === 'undefined') return;
+		pageHideHandler = () => {
+			void graphService.stopRun(sessionId, threadId).catch(() => undefined);
+		};
+		window.addEventListener('pagehide', pageHideHandler);
+	}
+
+	function unwatchPageHide() {
+		if (pageHideHandler && typeof window !== 'undefined') {
+			window.removeEventListener('pagehide', pageHideHandler);
+		}
+		pageHideHandler = null;
+	}
+
+	function clearPaused() {
+		unwatchPageHide();
+		paused.value = null;
+		pausedSessionId = null;
+		steerContent.value = '';
+		pauseNotice.value = '';
+	}
+
+	/** 运行中点暂停：后端取消执行并保留 checkpoint，随后这次运行的 SSE 收到 PAUSED 并结束 */
+	async function pauseRun() {
+		if (!currentSession.value || !isStreaming.value || isPausing.value) return;
+		const threadId = getSessionState(currentSession.value.id).lastRequest?.threadId;
+		if (!threadId) {
+			pauseNotice.value = '刚开始运行，请稍后再暂停。';
+			return;
+		}
+		isPausing.value = true;
+		pauseNotice.value = '';
+		try {
+			const result = await graphService.pauseRun(threadId);
+			if (result.httpStatus === 409) {
+				pauseNotice.value =
+					result.status === 'AWAITING_HUMAN_FEEDBACK'
+						? '正在等待计划确认，无需暂停。'
+						: '现在还不能暂停（刚开始或即将完成），请稍后再试。';
+			}
+		} catch (e) {
+			console.error('暂停失败', e);
+			pauseNotice.value = '暂停失败，请重试。';
+		} finally {
+			isPausing.value = false;
+		}
+	}
+
+	/** 写完提示（可为空）后继续：被打断的节点带着提示重跑，前端先清掉它那半截输出 */
+	async function resumeRun(steerText: string) {
+		const info = paused.value;
+		const session = currentSession.value;
+		if (!info || !session || !lastRequest.value) return;
+		const sessionState = getSessionState(session.id);
+		const text = steerText.trim().slice(0, 2000);
+		const blocks = removeInterruptedStep(sessionState.nodeBlocks, info.stepId);
+		clearPaused();
+
+		if (text) {
+			const hint: ChatMessage = {
+				sessionId: session.id,
+				role: 'user',
+				content: `补充提示：${text}`,
+				messageType: 'text',
+			};
+			const saved = await chatService
+				.saveMessage(session.id, hint)
+				.catch((e) => {
+					console.error(e);
+					return null;
+				});
+			if (saved) currentMessages.value.push(saved);
+		}
+
+		await _sendGraphRequest(
+			{
+				...lastRequest.value,
+				threadId: info.threadId,
+				humanFeedbackContent: undefined,
+				rejectedPlan: false,
+				resume: true,
+				steerText: text || undefined,
+			},
+			blocks,
+		);
+	}
+
+	/** 放弃暂停中的运行：后端删除 checkpoint；saveWarning 为 true 时在会话里记一条终止提示 */
+	async function abandonPaused(saveWarning = true) {
+		const info = paused.value;
+		const sessionId = pausedSessionId;
+		clearPaused();
+		if (!info || !sessionId) return;
+		await graphService
+			.stopRun(sessionId, info.threadId)
+			.catch((e) => console.error('放弃暂停的运行失败', e));
+		const sessionState = getSessionState(sessionId);
+		sessionState.nodeBlocks = [];
+		if (currentSession.value?.id === sessionId) nodeBlocks.value = [];
+		if (!saveWarning) return;
+		const warningMsg: ChatMessage = {
+			sessionId,
+			role: 'assistant',
+			content: '用户已终止本次对话。',
+			messageType: 'warning',
+		};
+		await chatService
+			.saveMessage(sessionId, warningMsg)
+			.catch((e) => console.error(e));
+		if (currentSession.value?.id === sessionId)
+			currentMessages.value = await chatService.getSessionMessages(sessionId);
+	}
+
 	async function submitFeedback(rejected: boolean, content: string) {
 		if (!lastRequest.value) return;
 		showHumanFeedback.value = false;
@@ -612,6 +807,10 @@ export const useChatStore = defineStore('chat', () => {
 		showHumanFeedback,
 		lastRequest,
 		feedbackContent,
+		paused,
+		steerContent,
+		isPausing,
+		pauseNotice,
 		requestOptions,
 		reportFormat,
 		showReportFullscreen,
@@ -641,6 +840,9 @@ export const useChatStore = defineStore('chat', () => {
 		sendMessage,
 		stopStreaming,
 		submitFeedback,
+		pauseRun,
+		resumeRun,
+		abandonPaused,
 		openReportFullscreen,
 		downloadHtmlReport,
 		switchDatasource,

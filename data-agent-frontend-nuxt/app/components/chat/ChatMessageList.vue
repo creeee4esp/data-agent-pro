@@ -146,7 +146,7 @@
 
 				<!-- ── Streaming: Workflow Timeline ──────────────────── -->
 				<div
-					v-if="store.isStreaming && store.nodeBlocks.length > 0"
+					v-if="(store.isStreaming || store.paused) && store.nodeBlocks.length > 0"
 					class="row ai-row"
 				>
 					<v-avatar color="blue-darken-3" size="34" rounded="lg" class="avatar">
