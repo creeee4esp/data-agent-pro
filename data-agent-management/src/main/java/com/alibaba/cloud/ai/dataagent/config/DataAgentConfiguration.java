@@ -114,8 +114,8 @@ public class DataAgentConfiguration implements DisposableBean {
 
 	@Bean
 	@ConditionalOnMissingBean(LlmService.class)
-	public LlmService llmService(AiModelRegistry aiModelRegistry) {
-		return new StreamLlmService(aiModelRegistry);
+	public LlmService llmService(AiModelRegistry aiModelRegistry, DataAgentProperties properties) {
+		return new StreamLlmService(aiModelRegistry, properties.getLlm().getThinkingDisabledNodes());
 	}
 
 	@Bean
@@ -214,23 +214,29 @@ public class DataAgentConfiguration implements DisposableBean {
 		};
 
 		StateGraph stateGraph = new StateGraph(NL2SQL_GRAPH_NAME, keyStrategyFactory)
-			.addNode(INTENT_RECOGNITION_NODE, nodeBeanUtil.getNodeBeanAsync(IntentRecognitionNode.class))
-			.addNode(EVIDENCE_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(EvidenceRecallNode.class))
-			.addNode(QUERY_ENHANCE_NODE, nodeBeanUtil.getNodeBeanAsync(QueryEnhanceNode.class))
-			.addNode(SCHEMA_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(SchemaRecallNode.class))
-			.addNode(TABLE_RELATION_NODE, nodeBeanUtil.getNodeBeanAsync(TableRelationNode.class))
-			.addNode(FEASIBILITY_ASSESSMENT_NODE, nodeBeanUtil.getNodeBeanAsync(FeasibilityAssessmentNode.class))
-			.addNode(SQL_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(SqlGenerateNode.class))
-			.addNode(PLANNER_NODE, nodeBeanUtil.getNodeBeanAsync(PlannerNode.class))
-			.addNode(PLAN_EXECUTOR_NODE, nodeBeanUtil.getNodeBeanAsync(PlanExecutorNode.class))
-			.addNode(SQL_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(SqlExecuteNode.class))
-			.addNode(PYTHON_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonGenerateNode.class))
-			.addNode(PYTHON_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonExecuteNode.class))
-			.addNode(PYTHON_ANALYZE_NODE, nodeBeanUtil.getNodeBeanAsync(PythonAnalyzeNode.class))
-			.addNode(REPORT_GENERATOR_NODE, nodeBeanUtil.getNodeBeanAsync(ReportGeneratorNode.class))
-			.addNode(SQL_GUARD_NODE, nodeBeanUtil.getNodeBeanAsync(SqlGuardNode.class))
-			.addNode(SEMANTIC_CONSISTENCY_NODE, nodeBeanUtil.getNodeBeanAsync(SemanticConsistencyNode.class))
-			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HumanFeedbackNode.class));
+			.addNode(INTENT_RECOGNITION_NODE,
+					nodeBeanUtil.getNodeBeanAsync(INTENT_RECOGNITION_NODE, IntentRecognitionNode.class))
+			.addNode(EVIDENCE_RECALL_NODE,
+					nodeBeanUtil.getNodeBeanAsync(EVIDENCE_RECALL_NODE, EvidenceRecallNode.class))
+			.addNode(QUERY_ENHANCE_NODE, nodeBeanUtil.getNodeBeanAsync(QUERY_ENHANCE_NODE, QueryEnhanceNode.class))
+			.addNode(SCHEMA_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(SCHEMA_RECALL_NODE, SchemaRecallNode.class))
+			.addNode(TABLE_RELATION_NODE, nodeBeanUtil.getNodeBeanAsync(TABLE_RELATION_NODE, TableRelationNode.class))
+			.addNode(FEASIBILITY_ASSESSMENT_NODE,
+					nodeBeanUtil.getNodeBeanAsync(FEASIBILITY_ASSESSMENT_NODE, FeasibilityAssessmentNode.class))
+			.addNode(SQL_GENERATE_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_GENERATE_NODE, SqlGenerateNode.class))
+			.addNode(PLANNER_NODE, nodeBeanUtil.getNodeBeanAsync(PLANNER_NODE, PlannerNode.class))
+			.addNode(PLAN_EXECUTOR_NODE, nodeBeanUtil.getNodeBeanAsync(PLAN_EXECUTOR_NODE, PlanExecutorNode.class))
+			.addNode(SQL_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_EXECUTE_NODE, SqlExecuteNode.class))
+			.addNode(PYTHON_GENERATE_NODE,
+					nodeBeanUtil.getNodeBeanAsync(PYTHON_GENERATE_NODE, PythonGenerateNode.class))
+			.addNode(PYTHON_EXECUTE_NODE, nodeBeanUtil.getNodeBeanAsync(PYTHON_EXECUTE_NODE, PythonExecuteNode.class))
+			.addNode(PYTHON_ANALYZE_NODE, nodeBeanUtil.getNodeBeanAsync(PYTHON_ANALYZE_NODE, PythonAnalyzeNode.class))
+			.addNode(REPORT_GENERATOR_NODE,
+					nodeBeanUtil.getNodeBeanAsync(REPORT_GENERATOR_NODE, ReportGeneratorNode.class))
+			.addNode(SQL_GUARD_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_GUARD_NODE, SqlGuardNode.class))
+			.addNode(SEMANTIC_CONSISTENCY_NODE,
+					nodeBeanUtil.getNodeBeanAsync(SEMANTIC_CONSISTENCY_NODE, SemanticConsistencyNode.class))
+			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HUMAN_FEEDBACK_NODE, HumanFeedbackNode.class));
 
 		stateGraph.addEdge(START, INTENT_RECOGNITION_NODE)
 			.addConditionalEdges(INTENT_RECOGNITION_NODE, edge_async(new IntentRecognitionDispatcher()),

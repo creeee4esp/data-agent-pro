@@ -16,11 +16,13 @@
 package com.alibaba.cloud.ai.dataagent.util;
 
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import com.alibaba.cloud.ai.dataagent.service.llm.LlmCallContext;
 import com.alibaba.cloud.ai.graph.action.AsyncEdgeAction;
 import com.alibaba.cloud.ai.graph.action.AsyncNodeAction;
 import com.alibaba.cloud.ai.graph.action.AsyncNodeActionWithConfig;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
+import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import lombok.AllArgsConstructor;
 import org.springframework.context.ApplicationContext;
@@ -49,11 +51,18 @@ public class NodeBeanUtil {
 	 * 所以作用域在同一线程内打开、关闭。
 	 */
 	public <T extends NodeAction> AsyncNodeActionWithConfig getNodeBeanAsync(Class<T> clazz) {
+		return getNodeBeanAsync(null, clazz);
+	}
+
+	/**
+	 * 同 {@link #getNodeBeanAsync(Class)}，另外在上下文里记下节点 id，模型调用可以据此按节点调整参数（见
+	 * {@link LlmCallContext}）。
+	 */
+	public <T extends NodeAction> AsyncNodeActionWithConfig getNodeBeanAsync(String nodeId, Class<T> clazz) {
 		AsyncNodeAction action = AsyncNodeAction.node_async(getNodeBean(clazz));
 		return (state, config) -> {
-			try (Scope ignored = context.getBean(NodeTracingLifecycleListener.class)
-				.nodeContext(config)
-				.makeCurrent()) {
+			Context nodeContext = context.getBean(NodeTracingLifecycleListener.class).nodeContext(config);
+			try (Scope ignored = LlmCallContext.withNode(nodeContext, nodeId).makeCurrent()) {
 				return action.apply(state);
 			}
 		};

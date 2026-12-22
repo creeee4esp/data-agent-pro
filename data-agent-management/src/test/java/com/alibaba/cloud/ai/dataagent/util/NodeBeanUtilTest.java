@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.util;
 
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
+import com.alibaba.cloud.ai.dataagent.service.llm.LlmCallContext;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
@@ -88,6 +89,35 @@ class NodeBeanUtilTest {
 
 		assertEquals(nodeSpan.getSpanContext(), action.seen.getSpanContext());
 		assertFalse(Span.current().getSpanContext().isValid());
+	}
+
+	/** 带节点 id 注册时，节点执行期间上下文里能读到这个 id（模型调用据此按节点调整参数）。 */
+	@Test
+	void getNodeBeanAsync_withNodeId_exposesNodeIdDuringExecution() {
+		NodeIdCapturingAction action = new NodeIdCapturingAction();
+		when(context.getBean(NodeIdCapturingAction.class)).thenReturn(action);
+		NodeTracingLifecycleListener listener = mock(NodeTracingLifecycleListener.class);
+		when(context.getBean(NodeTracingLifecycleListener.class)).thenReturn(listener);
+		when(listener.nodeContext(any())).thenReturn(Context.current());
+
+		nodeBeanUtil.getNodeBeanAsync("FEASIBILITY_ASSESSMENT_NODE", NodeIdCapturingAction.class)
+			.apply(new com.alibaba.cloud.ai.graph.OverAllState(), RunnableConfig.builder().build())
+			.join();
+
+		assertEquals("FEASIBILITY_ASSESSMENT_NODE", action.seen);
+		assertNull(LlmCallContext.nodeId(Context.current()));
+	}
+
+	static class NodeIdCapturingAction implements NodeAction {
+
+		String seen;
+
+		@Override
+		public java.util.Map<String, Object> apply(com.alibaba.cloud.ai.graph.OverAllState state) {
+			seen = LlmCallContext.nodeId(Context.current());
+			return java.util.Map.of();
+		}
+
 	}
 
 	@Test

@@ -66,6 +66,22 @@ public class DataAgentProperties {
 	 */
 	private ContextSummary contextSummary = new ContextSummary();
 
+	/**
+	 * 大模型调用相关配置，前缀 spring.ai.alibaba.data-agent.llm
+	 */
+	private Llm llm = new Llm();
+
+	@Getter
+	@Setter
+	public static class Llm {
+
+		/**
+		 * 关闭推理的图节点id，这些节点里的模型调用会在请求体里带上 thinking disabled 默认不关闭
+		 */
+		private List<String> thinkingDisabledNodes = new ArrayList<>();
+
+	}
+
 	@Getter
 	@Setter
 	public static class ContextSummary {

@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.config;
 
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.properties.FileStorageProperties;
 import com.alibaba.cloud.ai.dataagent.properties.OssStorageProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
@@ -62,7 +63,7 @@ class VectorStoreConfigurationTest {
 
 	@Test
 	void replaceableRuntimeServices_areConditionalOnMissingBean() throws Exception {
-		assertConditional("llmService", AiModelRegistry.class);
+		assertConditional("llmService", AiModelRegistry.class, DataAgentProperties.class);
 		assertConditional("fileStorageService", FileStorageProperties.class, OssStorageProperties.class);
 	}
 
