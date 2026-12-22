@@ -109,8 +109,6 @@ class NodeTracingLifecycleListenerTest {
 		Map<String, Object> before = Map.of(INPUT_KEY, "查一下销量", MULTI_TURN_CONTEXT, "(无)");
 		listener.before(INTENT_RECOGNITION_NODE, before, config, 1L);
 
-		// 模拟节点内 LLM 流式产出 token
-
 		Map<String, Object> after = new HashMap<>(before);
 		after.put(INTENT_RECOGNITION_NODE_OUTPUT, "DATA_ANALYSIS");
 		listener.after(INTENT_RECOGNITION_NODE, after, config, 2L);
@@ -336,7 +334,8 @@ class NodeTracingLifecycleListenerTest {
 	}
 
 	/**
-	 * 无 LLM 调用的节点（{@code PlanExecutorNode}）没有 token，span 仍须正常结束且不带 token 属性。
+	 * 节点 span 从不带 token 属性、也不标记为 generation：token 只记在节点内每次模型调用的 generation span
+	 * 上（LlmTracingAdvisor）。
 	 */
 	@Test
 	void nodeSpan_neverCarriesTokenAttributes() {
@@ -351,7 +350,7 @@ class NodeTracingLifecycleListenerTest {
 		assertEquals(StatusCode.OK, span.getStatus().getStatusCode());
 		assertNull(span.getAttributes().get(PROMPT_TOKENS));
 		assertNull(span.getAttributes().get(TOTAL_TOKENS));
-		// 无 token 的节点保持普通 span，不标记为 generation
+		// 节点保持普通 span，不标记为 generation
 		assertNull(span.getAttributes().get(OBSERVATION_TYPE));
 	}
 

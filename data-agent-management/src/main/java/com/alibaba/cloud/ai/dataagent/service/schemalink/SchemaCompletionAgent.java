@@ -24,17 +24,20 @@ import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
+import com.alibaba.cloud.ai.dataagent.service.langfuse.TracingToolCallback;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.util.DatabaseUtil;
 import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.opentelemetry.api.trace.Tracer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -77,6 +80,16 @@ public class SchemaCompletionAgent {
 	private final DataAgentProperties properties;
 
 	/**
+	 * 给工具调用建tool span用; 测试和评测里手动构造本类时可以没有
+	 */
+	private Tracer tracer;
+
+	@Autowired(required = false)
+	void setTracer(Tracer langfuseTracer) {
+		this.tracer = langfuseTracer;
+	}
+
+	/**
 	 * @param request 召回请求（问题、业务口径）
 	 * @param warmColumns 热启动命中的列，按相关度排序
 	 * @param warmTables 热启动排出的表
@@ -108,7 +121,7 @@ public class SchemaCompletionAgent {
 			String output = aiModelRegistry.getChatClient()
 				.prompt()
 				.user(prompt)
-				.toolCallbacks(enabledCallbacks(tools, enabled))
+				.toolCallbacks(TracingToolCallback.wrap(enabledCallbacks(tools, enabled), tracer))
 				.call()
 				.content();
 			List<String> tables = parseTables(output, tableNames(allTables));

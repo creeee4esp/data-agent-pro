@@ -223,7 +223,7 @@ class LangfuseServiceTest {
 		assertNull(disabled.getRootSpan("disabled-thread"));
 	}
 
-	// --- 活跃 token 累加器（按 attempt 分离节点级 token） ---
+	// --- 根 span 引用的清理 ---
 
 	@Test
 	void forgetRootSpan_removesRootSpan() {
