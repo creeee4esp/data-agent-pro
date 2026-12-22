@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.service.graph.Context;
 
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
+import com.alibaba.cloud.ai.dataagent.service.graph.StepRecord;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import io.opentelemetry.api.trace.Span;
 import lombok.Data;
@@ -24,7 +25,9 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Sinks;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -66,17 +69,36 @@ public class StreamContext {
 			activeNode = nodeName;
 			activeAttempt = nodeAttempts.merge(nodeName, 1, Integer::sum);
 			activeStepId = nodeName + "-" + (++stepSequence);
+			steps.add(new StepRecord(activeStepId, nodeName));
 		}
 		return new StepIdentity(activeStepId, activeAttempt);
 	}
 
+	/** 前端时间线上的步骤，按出现顺序（回退时据此算出从哪一步开始删） */
+	private final List<StepRecord> steps = new ArrayList<>();
+
+	public synchronized List<StepRecord> copySteps() {
+		return new ArrayList<>(steps);
+	}
+
 	/**
-	 * 恢复暂停的运行时接上暂停前的步骤编号和各节点执行次数，避免 stepId 与暂停前重复。
+	 * 恢复暂停的运行时接上暂停前的步骤编号、各节点执行次数和步骤记录，避免 stepId 与暂停前重复。
+	 * <p>
+	 * {@code dropFromStepId} 及之后的步骤会被前端删掉，这里同步截断；为空时不截断。
 	 */
-	public synchronized void restoreSteps(int stepSequence, Map<String, Integer> nodeAttempts) {
+	public synchronized void restoreSteps(int stepSequence, Map<String, Integer> nodeAttempts, List<StepRecord> steps,
+			String dropFromStepId) {
 		this.stepSequence = stepSequence;
 		if (nodeAttempts != null) {
 			this.nodeAttempts.putAll(nodeAttempts);
+		}
+		if (steps != null) {
+			for (StepRecord step : steps) {
+				if (dropFromStepId != null && dropFromStepId.equals(step.getStepId())) {
+					break;
+				}
+				this.steps.add(step);
+			}
 		}
 	}
 

@@ -60,6 +60,11 @@ public class LangfuseService {
 
 	private static final AttributeKey<Boolean> ATTR_PAUSED = AttributeKey.booleanKey("data_agent.paused");
 
+	private static final AttributeKey<String> ATTR_REWIND_TARGET = AttributeKey.stringKey("data_agent.rewind_target");
+
+	private static final AttributeKey<String> ATTR_REWIND_FROM_THREAD = AttributeKey
+		.stringKey("data_agent.rewind_from_thread");
+
 	private static final AttributeKey<String> ERROR_MESSAGE = AttributeKey.stringKey("error.message");
 
 	/** 每个 threadId 当前的根 span，供节点级子 span 作为父 span 挂载 */
@@ -128,6 +133,38 @@ public class LangfuseService {
 			return;
 		}
 		ROOT_SPANS.remove(threadId);
+	}
+
+	/**
+	 * 回退时运行换到了新的 threadId：根 span 跟着挂到新 threadId 下，节点 span 才能找到父级。
+	 */
+	public static void moveRootSpan(String fromThreadId, String toThreadId) {
+		if (fromThreadId == null || toThreadId == null) {
+			return;
+		}
+		Span span = ROOT_SPANS.remove(fromThreadId);
+		if (span != null) {
+			ROOT_SPANS.put(toThreadId, span);
+		}
+	}
+
+	/**
+	 * 在恢复的根 span 上记下从哪个节点重跑；回退时还记下原来的 threadId 和新的 threadId。
+	 */
+	public void markResume(Span span, String targetNode, String fromThreadId, String threadId) {
+		if (!enabled || span == null || !span.isRecording()) {
+			return;
+		}
+		try {
+			span.setAttribute(ATTR_REWIND_TARGET, targetNode != null ? targetNode : "");
+			if (fromThreadId != null) {
+				span.setAttribute(ATTR_REWIND_FROM_THREAD, fromThreadId);
+				span.setAttribute(ATTR_THREAD_ID, threadId != null ? threadId : "");
+			}
+		}
+		catch (Exception e) {
+			log.warn("Failed to record resume attributes on span", e);
+		}
 	}
 
 	/**

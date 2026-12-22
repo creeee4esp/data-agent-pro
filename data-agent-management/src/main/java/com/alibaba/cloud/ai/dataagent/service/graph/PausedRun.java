@@ -21,7 +21,9 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -55,5 +57,9 @@ public class PausedRun {
 	/** 暂停时 StreamContext 里每个节点（按流式输出的节点名）已执行的次数。 */
 	@Builder.Default
 	private Map<String, Integer> nodeAttempts = new HashMap<>();
+
+	/** 暂停时前端时间线上的步骤，按出现顺序。 */
+	@Builder.Default
+	private List<StepRecord> steps = new ArrayList<>();
 
 }

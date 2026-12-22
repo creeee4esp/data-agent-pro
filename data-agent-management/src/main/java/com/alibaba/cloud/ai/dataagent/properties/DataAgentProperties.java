@@ -84,6 +84,12 @@ public class DataAgentProperties {
 		/** 暂停后多久没人恢复就作废（删除 checkpoint）。 */
 		private Duration pauseTimeout = Duration.ofMinutes(30);
 
+		/** 带提示恢复时，是否由 LLM 判断回退到更早的步骤；关闭时总是从被打断的节点重跑。 */
+		private boolean rewindEnabled = true;
+
+		/** 回退路由一次模型调用的超时；超时就不回退。 */
+		private Duration routerTimeout = Duration.ofSeconds(20);
+
 	}
 
 	@Getter

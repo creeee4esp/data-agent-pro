@@ -38,6 +38,10 @@ public class PromptConstant {
 		return new PromptTemplate(PromptLoader.loadPrompt("context-summary"));
 	}
 
+	public static PromptTemplate getRewindRouterPromptTemplate() {
+		return new PromptTemplate(PromptLoader.loadPrompt("rewind-router"));
+	}
+
 	// evidence-query-rewrite
 	public static PromptTemplate getEvidenceQueryRewritePromptTemplate() {
 		return new PromptTemplate(PromptLoader.loadPrompt("evidence-query-rewrite"));

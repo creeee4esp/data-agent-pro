@@ -19,6 +19,7 @@ import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
@@ -117,7 +118,8 @@ class GraphServiceImplPauseTest {
 		StateGraph stateGraph = mock(StateGraph.class);
 		when(stateGraph.compile(any())).thenReturn(compiledGraph);
 		graphService = new GraphServiceImpl(stateGraph, CompileConfig.builder().build(), checkpointSaver, executor,
-				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener, registry, properties);
+				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener, registry, properties,
+				mock(RewindRouter.class));
 	}
 
 	@AfterEach
@@ -365,7 +367,7 @@ class GraphServiceImplPauseTest {
 		graphService.graphStreamProcess(Sinks.many().unicast().onBackpressureBuffer(), resumeRequest("run-2", ""));
 
 		ArgumentCaptor<Map<String, Object>> update = ArgumentCaptor.forClass(Map.class);
-		verify(compiledGraph).updateState(any(RunnableConfig.class), update.capture());
+		verify(compiledGraph, timeout(2000)).updateState(any(RunnableConfig.class), update.capture());
 		assertFalse(update.getValue().containsKey(USER_STEERING));
 		verify(multiTurnContextManager, never()).addSteering(anyString(), anyString());
 		verify(compiledGraph, timeout(2000)).stream(isNull(), any(RunnableConfig.class));
@@ -382,7 +384,7 @@ class GraphServiceImplPauseTest {
 
 		graphService.graphStreamProcess(Sinks.many().unicast().onBackpressureBuffer(), resumeRequest("run-3", null));
 
-		verify(multiTurnContextManager).resetPlannerOutput("conv-1");
+		verify(multiTurnContextManager, timeout(2000)).resetPlannerOutput("conv-1");
 	}
 
 	@Test

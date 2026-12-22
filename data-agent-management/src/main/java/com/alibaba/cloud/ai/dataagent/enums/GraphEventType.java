@@ -27,6 +27,12 @@ public enum GraphEventType {
 	PAUSED,
 
 	/** 恢复请求找不到暂停记录（已超时作废、被新问题作废，或已经恢复过） */
-	PAUSE_EXPIRED
+	PAUSE_EXPIRED,
+
+	/**
+	 * 恢复开始：nodeName 是从哪个节点重跑，stepId 是前端从哪一步开始删（含，可空），text 是回退原因（不回退时为空），threadId 是之后使用的
+	 * threadId（回退时会换成新的）
+	 */
+	RESUMED
 
 }

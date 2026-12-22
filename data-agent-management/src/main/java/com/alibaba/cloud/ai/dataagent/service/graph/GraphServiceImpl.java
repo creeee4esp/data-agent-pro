@@ -24,6 +24,11 @@ import com.alibaba.cloud.ai.dataagent.workflow.node.PlannerNode;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.StreamContext;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.NodeNames;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindCandidate;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindChoice;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindPlanner;
+import com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import com.alibaba.cloud.ai.graph.*;
 import com.alibaba.cloud.ai.graph.checkpoint.BaseCheckpointSaver;
@@ -45,9 +50,10 @@ import reactor.core.publisher.Sinks;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -82,10 +88,13 @@ public class GraphServiceImpl implements GraphService {
 
 	private final DataAgentProperties properties;
 
+	private final RewindRouter rewindRouter;
+
 	public GraphServiceImpl(StateGraph stateGraph, CompileConfig compileConfig, BaseCheckpointSaver checkpointSaver,
 			ExecutorService executorService, MultiTurnContextManager multiTurnContextManager,
 			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener,
-			RunControlRegistry runControlRegistry, DataAgentProperties properties) throws GraphStateException {
+			RunControlRegistry runControlRegistry, DataAgentProperties properties, RewindRouter rewindRouter)
+			throws GraphStateException {
 		this.compiledGraph = stateGraph.compile(compileConfig);
 		this.checkpointSaver = checkpointSaver;
 		this.executor = executorService;
@@ -94,6 +103,7 @@ public class GraphServiceImpl implements GraphService {
 		this.nodeTracingLifecycleListener = nodeTracingLifecycleListener;
 		this.runControlRegistry = runControlRegistry;
 		this.properties = properties;
+		this.rewindRouter = rewindRouter;
 	}
 
 	@Override
@@ -369,7 +379,7 @@ public class GraphServiceImpl implements GraphService {
 		int stepSequence;
 		synchronized (context) {
 			// 流式输出里的节点名是类名（SqlGenerateNode），checkpoint 里是节点 id（SQL_GENERATE_NODE）
-			if (context.getActiveNode() != null && context.getActiveNode().equals(nodeClassName(nextNode))) {
+			if (context.getActiveNode() != null && context.getActiveNode().equals(NodeNames.className(nextNode))) {
 				stepId = context.getActiveStepId();
 				attempt = context.getActiveAttempt();
 			}
@@ -386,30 +396,35 @@ public class GraphServiceImpl implements GraphService {
 			.interruptedAttempt(attempt)
 			.stepSequence(stepSequence)
 			.nodeAttempts(attempts)
+			.steps(context.copySteps())
 			.build();
 	}
 
-	/** 节点 id 转成流式输出里用的类名：SQL_GENERATE_NODE → SqlGenerateNode。 */
-	static String nodeClassName(String nodeId) {
-		StringBuilder sb = new StringBuilder();
-		for (String part : nodeId.toLowerCase(Locale.ROOT).split("_")) {
-			if (!part.isEmpty()) {
-				sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
-			}
-		}
-		return sb.toString();
-	}
-
+	/**
+	 * 恢复暂停的运行。路由是一次阻塞的模型调用，所以整个恢复放在 executor 上执行，不占 WebFlux 线程。
+	 */
 	private void handleResume(GraphRequest graphRequest) {
 		String threadId = graphRequest.getThreadId();
 		StreamContext context = streamContextMap.get(threadId);
 		if (context == null || context.getSink() == null) {
 			throw new IllegalStateException("StreamContext not found for threadId: " + threadId);
 		}
+		CompletableFuture.runAsync(() -> {
+			try {
+				resume(graphRequest, context);
+			}
+			catch (Exception e) {
+				handleStreamError(graphRequest, e);
+			}
+		}, executor);
+	}
+
+	private void resume(GraphRequest graphRequest, StreamContext context) throws Exception {
+		String threadId = graphRequest.getThreadId();
 		RunnableConfig baseConfig = RunnableConfig.builder().threadId(threadId).build();
 		Optional<PausedRun> found = runControlRegistry.findPaused(threadId);
-		Optional<Checkpoint> checkpoint = found.isPresent() ? latestCheckpoint(baseConfig) : Optional.empty();
-		if (!found.isPresent() || !checkpoint.isPresent()) {
+		Optional<Checkpoint> latest = found.isPresent() ? latestCheckpoint(baseConfig) : Optional.empty();
+		if (!found.isPresent() || !latest.isPresent()) {
 			log.info("No paused run to resume for threadId: {}", threadId);
 			runControlRegistry.remove(threadId);
 			emitPauseExpired(graphRequest, context);
@@ -419,33 +434,131 @@ public class GraphServiceImpl implements GraphService {
 		String conversationId = run.getConversationId();
 		graphRequest.setConversationId(conversationId);
 		context.setConversationId(conversationId);
-		context.restoreSteps(run.getStepSequence(), run.getNodeAttempts());
 		Span span = langfuseReporter.startLLMSpan("graph-resume", graphRequest);
 		context.setSpan(span);
 
-		Map<String, Object> stateUpdate = new HashMap<>();
 		String steer = StringUtils.hasText(graphRequest.getSteerText()) ? graphRequest.getSteerText().trim() : null;
+		Map<String, Object> latestState = latest.get().getState();
+		List<Checkpoint> chain = chronologicalChain(baseConfig, latest.get());
+		List<RewindCandidate> candidates = RewindPlanner.plan(chain, run.getInterruptedStepId(), run.getSteps());
+		RewindCandidate current = candidates.get(candidates.size() - 1);
+		RewindChoice choice = steer != null && properties.getRunControl().isRewindEnabled() && candidates.size() > 1
+				? rewindRouter.decide(candidates, latestState, steeringTexts(latestState.get(USER_STEERING)), steer,
+						span)
+				: new RewindChoice(current, "");
+		RewindCandidate target = choice.getCandidate();
+
+		List<Map<String, Object>> steering = steer == null ? null
+				: appendSteering(latestState.get(USER_STEERING), steer, run.getInterruptedNode());
 		if (steer != null) {
-			stateUpdate.put(USER_STEERING,
-					appendSteering(checkpoint.get().getState().get(USER_STEERING), steer, run.getInterruptedNode()));
 			multiTurnContextManager.addSteering(conversationId, steer);
 		}
-		if (PLANNER_NODE.equals(run.getInterruptedNode())) {
+		if (target.isResetsPlan()) {
 			multiTurnContextManager.resetPlannerOutput(conversationId);
 		}
 
 		RunnableConfig resumeConfig;
-		try {
-			// 返回的 config 带着新 checkpoint 的 id，stream(null, config) 据此从断点恢复
-			resumeConfig = compiledGraph.updateState(baseConfig, stateUpdate);
+		if (target.isCurrent()) {
+			Map<String, Object> stateUpdate = new HashMap<>();
+			if (steering != null) {
+				stateUpdate.put(USER_STEERING, steering);
+			}
+			// 带上最新 checkpoint 的 id：原地替换最新的那个，不在历史里留下重复的 checkpoint（回退时按历史对齐步骤）
+			resumeConfig = compiledGraph.updateState(
+					RunnableConfig.builder(baseConfig).checkPointId(latest.get().getId()).build(), stateUpdate);
+			langfuseReporter.markResume(span, target.getNodeId(), null, threadId);
 		}
-		catch (Exception e) {
-			throw new IllegalStateException("Failed to update graph state for resume", e);
+		else {
+			String forkedThreadId = UUID.randomUUID().toString();
+			resumeConfig = fork(chain, target.getCheckpointIndex(), forkedThreadId, steering);
+			// 旧 thread 不再使用：删除它的 checkpoint，清理 Langfuse 侧的计数器
+			releaseCheckpoint(baseConfig);
+			nodeTracingLifecycleListener.finishThread(threadId);
+			LangfuseService.moveRootSpan(threadId, forkedThreadId);
+			streamContextMap.remove(threadId, context);
+			graphRequest.setThreadId(forkedThreadId);
+			streamContextMap.put(forkedThreadId, context);
+			langfuseReporter.markResume(span, target.getNodeId(), threadId, forkedThreadId);
+			log.info("Rewinding run {} to {} as {}", threadId, target.getLabel(), forkedThreadId);
 		}
 		runControlRegistry.remove(threadId);
-		log.info("Resuming run {} from node {} (steering: {})", threadId, run.getInterruptedNode(), steer != null);
+		context.restoreSteps(run.getStepSequence(), run.getNodeAttempts(), run.getSteps(), target.getDropFromStepId());
+
+		String resumedThreadId = graphRequest.getThreadId();
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = context.getSink();
+		if (sink != null) {
+			sink.tryEmitNext(ServerSentEvent
+				.builder(GraphNodeResponse.builder()
+					.agentId(graphRequest.getAgentId())
+					.threadId(resumedThreadId)
+					.eventType(GraphEventType.RESUMED)
+					.nodeName(target.getNodeId())
+					.stepId(target.getDropFromStepId())
+					.text(choice.getReason())
+					.textType(TextType.TEXT)
+					.build())
+				.build());
+		}
+		log.info("Resuming run {} from node {} (steering: {})", resumedThreadId, target.getNodeId(), steer != null);
 		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(null, resumeConfig);
-		subscribeToFlux(context, nodeOutputFlux, graphRequest, graphRequest.getAgentId(), threadId);
+		subscribeToFlux(context, nodeOutputFlux, graphRequest, graphRequest.getAgentId(), resumedThreadId);
+	}
+
+	/** 这个 thread 的 checkpoint，按时间顺序（saver 返回的是新的在前）。拿不到历史时只用最新的那个。 */
+	private List<Checkpoint> chronologicalChain(RunnableConfig config, Checkpoint latest) {
+		List<Checkpoint> chain = new ArrayList<>();
+		try {
+			Collection<Checkpoint> history = checkpointSaver.list(config);
+			if (history != null) {
+				chain.addAll(history);
+			}
+		}
+		catch (Exception e) {
+			log.warn("Unable to list checkpoints for threadId: {}", config.threadId().orElse("unknown"), e);
+		}
+		if (chain.isEmpty()) {
+			return Collections.singletonList(latest);
+		}
+		Collections.reverse(chain);
+		return chain;
+	}
+
+	/**
+	 * 分叉回退：把 {@code chain[0..targetIndex]} 复制到新 thread（新 id，内容不变），最后一个写入合并后的提示。不在原 thread
+	 * 上原地覆盖，因为那样旧分支的 checkpoint 会留在历史中间，之后再回退时分不清哪些属于当前这条链。
+	 * @return 指向最后一个复制品的 config，用于 {@code stream(null, config)}
+	 */
+	private RunnableConfig fork(List<Checkpoint> chain, int targetIndex, String forkedThreadId,
+			List<Map<String, Object>> steering) throws Exception {
+		RunnableConfig config = RunnableConfig.builder().threadId(forkedThreadId).build();
+		RunnableConfig last = config;
+		for (int i = 0; i <= targetIndex; i++) {
+			Checkpoint source = chain.get(i);
+			Map<String, Object> state = new HashMap<>(source.getState());
+			if (i == targetIndex && steering != null) {
+				state.put(USER_STEERING, steering);
+			}
+			Checkpoint copy = Checkpoint.builder()
+				.id(UUID.randomUUID().toString())
+				.nodeId(source.getNodeId())
+				.nextNodeId(source.getNextNodeId())
+				.state(state)
+				.build();
+			last = checkpointSaver.put(config, copy);
+		}
+		return last;
+	}
+
+	private static List<String> steeringTexts(Object existing) {
+		List<String> texts = new ArrayList<>();
+		if (existing instanceof List) {
+			for (Object item : (List<?>) existing) {
+				if (item instanceof Map && ((Map<?, ?>) item).get("text") != null) {
+					texts.add(((Map<?, ?>) item).get("text").toString());
+				}
+			}
+		}
+		return texts;
 	}
 
 	/** 在已有提示后面追加一条。旧值来自 checkpoint，只读取 List<Map> 形式的条目。 */
