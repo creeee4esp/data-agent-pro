@@ -140,6 +140,24 @@ class PlannerNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_includesSteeringInPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state);
+		state.updateState(Map.of(USER_STEERING, List.of(Map.of("seq", 1, "text", "分两步：先按月汇总"))));
+
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(VALID_PLAN_JSON)));
+
+		execute(plannerNode.apply(state), PLANNER_NODE_OUTPUT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture());
+		assertTrue(prompt.getValue().contains("<user_steering>"));
+		assertTrue(prompt.getValue().contains("分两步：先按月汇总"));
+	}
+
+	@Test
 	void apply_validQuery_generatesPlan() throws Exception {
 		OverAllState state = createTestState();
 		setupBasicState(state);

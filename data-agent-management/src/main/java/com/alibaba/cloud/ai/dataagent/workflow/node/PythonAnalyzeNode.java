@@ -20,6 +20,7 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
+import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.util.FluxUtil;
 import com.alibaba.cloud.ai.dataagent.util.PlanProcessUtil;
@@ -81,8 +82,10 @@ public class PythonAnalyzeNode implements NodeAction {
 			return Map.of(PYTHON_ANALYSIS_NODE_OUTPUT, generator);
 		}
 
-		String systemPrompt = PromptConstant.getPythonAnalyzePromptTemplate()
-			.render(Map.of("python_output", pythonOutput, "user_query", userQuery));
+		String systemPrompt = PromptHelper.appendSteering(
+				PromptConstant.getPythonAnalyzePromptTemplate()
+					.render(Map.of("python_output", pythonOutput, "user_query", userQuery)),
+				StateUtil.getSteeringTexts(state));
 
 		Flux<ChatResponse> pythonAnalyzeFlux = llmService.callSystem(systemPrompt);
 

@@ -64,4 +64,11 @@ public interface GraphService {
 	 */
 	void stopStreamProcessingByConversationId(String conversationId);
 
+	/**
+	 * 暂停正在运行的图：立即取消执行，保留 checkpoint，之后可以带着提示从断点恢复（{@link GraphRequest#isResume()}）。
+	 * @param threadId 任务 ID
+	 * @return 暂停结果
+	 */
+	PauseResult pauseStreamProcessing(String threadId);
+
 }

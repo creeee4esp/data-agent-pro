@@ -52,6 +52,13 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 
 	private static final AttributeKey<Long> ATTR_NODE_ATTEMPT = AttributeKey.longKey("data_agent.node_attempt");
 
+	private static final AttributeKey<Boolean> ATTR_INTERRUPTED = AttributeKey.booleanKey("data_agent.interrupted");
+
+	private static final AttributeKey<String> OBSERVATION_LEVEL = AttributeKey.stringKey("langfuse.observation.level");
+
+	private static final AttributeKey<String> OBSERVATION_STATUS_MESSAGE = AttributeKey
+		.stringKey("langfuse.observation.status_message");
+
 	/** 单个 attribute 值的上限，避免超长 SQL/schema 把 span 撑爆 */
 	private static final int MAX_ATTRIBUTE_CHARS = 8_000;
 
@@ -187,6 +194,33 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		Deque<ActiveNode> stack = threadId == null ? null : activeNodes.get(threadId);
 		ActiveNode active = stack == null ? null : stack.peek();
 		return active == null ? Context.current() : Context.current().with(active.span());
+	}
+
+	/**
+	 * 用户暂停：结束该 threadId 下仍挂着的节点 span，标记为 interrupted（WARNING，不算失败），但<b>保留</b> attempt
+	 * 计数器，恢复后重跑的节点记为下一次 attempt。暂停作废时再调用 {@link #finishThread} 清理。
+	 */
+	public void interruptThread(String threadId) {
+		if (threadId == null) {
+			return;
+		}
+		Deque<ActiveNode> stack = activeNodes.remove(threadId);
+		if (stack == null) {
+			return;
+		}
+		for (ActiveNode active : stack) {
+			try {
+				active.span().setAttribute(ATTR_INTERRUPTED, true);
+				active.span().setAttribute(OBSERVATION_LEVEL, "WARNING");
+				active.span().setAttribute(OBSERVATION_STATUS_MESSAGE, "Paused by user before node completed");
+			}
+			catch (Exception e) {
+				log.warn("Failed to mark paused span for node {}", active.nodeId(), e);
+			}
+			finally {
+				active.span().end();
+			}
+		}
 	}
 
 	/**

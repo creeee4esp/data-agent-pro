@@ -20,6 +20,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -70,6 +71,20 @@ public class DataAgentProperties {
 	 * 大模型调用相关配置，前缀 spring.ai.alibaba.data-agent.llm
 	 */
 	private Llm llm = new Llm();
+
+	/**
+	 * 运行中暂停 / 恢复，前缀 spring.ai.alibaba.data-agent.run-control
+	 */
+	private RunControl runControl = new RunControl();
+
+	@Getter
+	@Setter
+	public static class RunControl {
+
+		/** 暂停后多久没人恢复就作废（删除 checkpoint）。 */
+		private Duration pauseTimeout = Duration.ofMinutes(30);
+
+	}
 
 	@Getter
 	@Setter

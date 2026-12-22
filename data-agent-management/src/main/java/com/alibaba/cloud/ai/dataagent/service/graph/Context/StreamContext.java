@@ -39,6 +39,8 @@ public class StreamContext {
 
 	private String conversationId;
 
+	private String agentId;
+
 	private Disposable disposable;
 
 	private Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink;
@@ -66,6 +68,34 @@ public class StreamContext {
 			activeStepId = nodeName + "-" + (++stepSequence);
 		}
 		return new StepIdentity(activeStepId, activeAttempt);
+	}
+
+	/**
+	 * 恢复暂停的运行时接上暂停前的步骤编号和各节点执行次数，避免 stepId 与暂停前重复。
+	 */
+	public synchronized void restoreSteps(int stepSequence, Map<String, Integer> nodeAttempts) {
+		this.stepSequence = stepSequence;
+		if (nodeAttempts != null) {
+			this.nodeAttempts.putAll(nodeAttempts);
+		}
+	}
+
+	/** 暂停时取消了图的订阅，但 sink 还要发 PAUSED 事件，所以不能直接 cleanup() */
+	private final AtomicBoolean runDisposed = new AtomicBoolean(false);
+
+	/**
+	 * 只取消图的订阅（暂停用），sink 保持可用。之后才设置进来的订阅会在 {@code subscribeToFlux} 里被立即取消。
+	 */
+	public synchronized void disposeRun() {
+		runDisposed.set(true);
+		Disposable localDisposable = disposable;
+		if (localDisposable != null && !localDisposable.isDisposed()) {
+			localDisposable.dispose();
+		}
+	}
+
+	public boolean isRunDisposed() {
+		return runDisposed.get();
 	}
 
 	/**

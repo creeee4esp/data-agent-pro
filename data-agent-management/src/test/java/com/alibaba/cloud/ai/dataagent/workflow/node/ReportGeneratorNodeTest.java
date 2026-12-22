@@ -103,6 +103,25 @@ class ReportGeneratorNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_includesSteeringInPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state);
+		state.updateState(Map.of(USER_STEERING, java.util.List.of(Map.of("seq", 1, "text", "报告用英文"))));
+
+		when(promptConfigService.getOptimizationConfigs(eq("report-generator"), eq(1L)))
+			.thenReturn(Collections.emptyList());
+		when(llmService.callUser(anyString())).thenReturn(Flux.just(ChatResponseUtil.createPureResponse("report")));
+
+		execute(reportGeneratorNode.apply(state), RESULT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture());
+		assertTrue(prompt.getValue().contains("<user_steering>"));
+		assertTrue(prompt.getValue().contains("报告用英文"));
+	}
+
+	@Test
 	void apply_emptyExecutionResults_returnsGenerator() throws Exception {
 		OverAllState state = createTestState();
 		QueryEnhanceOutputDTO dto = TestFixtures.createQueryEnhanceDTO("查询数据");

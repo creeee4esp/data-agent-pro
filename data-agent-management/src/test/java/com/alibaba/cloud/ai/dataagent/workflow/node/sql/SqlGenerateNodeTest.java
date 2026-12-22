@@ -140,6 +140,23 @@ class SqlGenerateNodeTest {
 	}
 
 	@Test
+	void userSteering_isPassedToSqlGeneration() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state);
+		state.updateState(Map.of(USER_STEERING, List.of(Map.of("seq", 1, "text", "用 refund 表"))));
+
+		when(properties.getMaxSqlRetryCount()).thenReturn(10);
+		stubGeneratedSql("SELECT 1");
+
+		execute(sqlGenerateNode.apply(state), SQL_GENERATE_OUTPUT);
+
+		ArgumentCaptor<SqlGenerationDTO> dto = ArgumentCaptor.forClass(SqlGenerationDTO.class);
+		verify(nl2SqlService).generateSql(dto.capture());
+		assertEquals(List.of("用 refund 表"), dto.getValue().getUserSteering());
+	}
+
+	@Test
 	void queryWithWhereClause_validInput_generatesWhereCondition() throws Exception {
 		OverAllState state = createTestState();
 		setupBasicState(state);

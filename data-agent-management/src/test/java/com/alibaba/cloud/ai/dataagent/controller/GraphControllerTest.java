@@ -19,6 +19,8 @@ import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
 import com.alibaba.cloud.ai.dataagent.service.graph.GraphService;
+import com.alibaba.cloud.ai.dataagent.service.graph.PauseResult;
+import com.alibaba.cloud.ai.dataagent.service.graph.PausedRun;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.http.HttpHeaders;
@@ -33,6 +37,7 @@ import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.time.Duration;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -62,6 +67,42 @@ class GraphControllerTest {
 	}
 
 	@Test
+	void streamSearch_resumeRequest_passesResumeAndSteerText() {
+		stubResponseHeaders();
+
+		graphController.streamSearch("agent-1", "conversation-1", "thread-1", "q", false, null, false, false, true,
+				"扣掉退款", serverHttpResponse);
+
+		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
+		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
+		assertTrue(requestCaptor.getValue().isResume());
+		assertEquals("扣掉退款", requestCaptor.getValue().getSteerText());
+	}
+
+	@Test
+	void pauseStream_mapsResultToHttpStatus() {
+		PausedRun run = PausedRun.builder()
+			.threadId("t1")
+			.interruptedNode("SQL_GENERATE_NODE")
+			.interruptedStepId("SqlGenerateNode-3")
+			.interruptedAttempt(1)
+			.build();
+		when(graphService.pauseStreamProcessing("t1")).thenReturn(PauseResult.paused(run));
+		when(graphService.pauseStreamProcessing("t2")).thenReturn(PauseResult.of(PauseResult.Status.NOT_RUNNING));
+		when(graphService.pauseStreamProcessing("t3"))
+			.thenReturn(PauseResult.of(PauseResult.Status.AWAITING_HUMAN_FEEDBACK));
+		when(graphService.pauseStreamProcessing("t4")).thenReturn(PauseResult.of(PauseResult.Status.NOT_PAUSABLE));
+
+		ResponseEntity<Map<String, Object>> paused = graphController.pauseStream("t1");
+		assertEquals(HttpStatus.OK, paused.getStatusCode());
+		assertEquals("SQL_GENERATE_NODE", paused.getBody().get("node"));
+		assertEquals("SqlGenerateNode-3", paused.getBody().get("stepId"));
+		assertEquals(HttpStatus.NOT_FOUND, graphController.pauseStream("t2").getStatusCode());
+		assertEquals(HttpStatus.CONFLICT, graphController.pauseStream("t3").getStatusCode());
+		assertEquals(HttpStatus.CONFLICT, graphController.pauseStream("t4").getStatusCode());
+	}
+
+	@Test
 	void streamSearch_validRequest_invokesGraphServiceAndReturnsFlux() {
 		stubResponseHeaders();
 		doAnswer(invocation -> {
@@ -72,7 +113,7 @@ class GraphControllerTest {
 
 		StepVerifier
 			.create(graphController.streamSearch("agent-1", "conversation-1", "thread-1", "show me sales data", false,
-					null, false, false, serverHttpResponse))
+					null, false, false, false, null, serverHttpResponse))
 			.verifyComplete();
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
@@ -94,7 +135,7 @@ class GraphControllerTest {
 		stubResponseHeaders();
 
 		graphController.streamSearch("agent-1", "conversation-2", "thread-2", "approve this plan", true, "looks good",
-				false, false, serverHttpResponse);
+				false, false, false, null, serverHttpResponse);
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
 		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
@@ -109,8 +150,8 @@ class GraphControllerTest {
 	void streamSearch_nl2sqlOnly_setsNl2sqlOnlyFlag() {
 		stubResponseHeaders();
 
-		graphController.streamSearch("agent-1", "conversation-3", null, "SELECT query", false, null, false, true,
-				serverHttpResponse);
+		graphController.streamSearch("agent-1", "conversation-3", null, "SELECT query", false, null, false, true, false,
+				null, serverHttpResponse);
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
 		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
@@ -138,7 +179,7 @@ class GraphControllerTest {
 		}).when(graphService).graphStreamProcess(any(Sinks.Many.class), any(GraphRequest.class));
 
 		GraphNodeResponse response = graphController
-			.streamSearch("agent-1", "conversation-1", null, "review the plan", true, null, false, false,
+			.streamSearch("agent-1", "conversation-1", null, "review the plan", true, null, false, false, false, null,
 					serverHttpResponse)
 			.map(ServerSentEvent::data)
 			.blockFirst(Duration.ofSeconds(1));
@@ -157,7 +198,7 @@ class GraphControllerTest {
 
 		StepVerifier
 			.create(graphController.streamSearch("agent-1", "conversation-1", "thread-9", "q", false, null, false,
-					false, serverHttpResponse))
+					false, false, null, serverHttpResponse))
 			.thenCancel()
 			.verify(Duration.ofSeconds(2));
 

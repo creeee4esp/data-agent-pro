@@ -242,6 +242,40 @@ class MultiTurnContextManagerTest {
 	}
 
 	@Test
+	void addSteering_isRecordedWithTheQuestionWhenTurnFinishes() {
+		contextManager.beginTurn("thread-1", "Q1");
+		contextManager.addSteering("thread-1", "扣掉退款");
+		contextManager.addSteering("thread-1", "  ");
+		contextManager.appendPlannerChunk("thread-1", "Plan");
+		contextManager.finishTurn("thread-1");
+
+		String context = contextManager.buildContext("thread-1");
+		assertTrue(context.contains("Q1"), context);
+		assertTrue(context.contains("运行中补充：扣掉退款"), context);
+	}
+
+	@Test
+	void resetPlannerOutput_dropsPartialPlanButKeepsTurn() {
+		contextManager.beginTurn("thread-1", "Q1");
+		contextManager.appendPlannerChunk("thread-1", "half plan");
+		contextManager.resetPlannerOutput("thread-1");
+		contextManager.appendPlannerChunk("thread-1", "full plan");
+		contextManager.finishTurn("thread-1");
+
+		String context = contextManager.buildContext("thread-1");
+		assertFalse(context.contains("half plan"), context);
+		assertTrue(context.contains("full plan"), context);
+	}
+
+	@Test
+	void addSteeringAndReset_withoutPendingTurn_doNothing() {
+		contextManager.addSteering("thread-1", "x");
+		contextManager.resetPlannerOutput("thread-1");
+
+		assertEquals("(无)", contextManager.buildContext("thread-1"));
+	}
+
+	@Test
 	void appendPlannerChunk_noPending_ignores() {
 		contextManager.appendPlannerChunk("thread-1", "orphan chunk");
 		String context = contextManager.buildContext("thread-1");

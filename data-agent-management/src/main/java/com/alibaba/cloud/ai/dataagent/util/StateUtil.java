@@ -21,12 +21,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.document.Document;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE_OUTPUT;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.USER_STEERING;
 
 /**
  * State management utility class, providing type-safe state getting methods
@@ -132,6 +136,26 @@ public class StateUtil {
 				QueryEnhanceOutputDTO.class);
 		// 获取canonical_query
 		return queryEnhanceOutputDTO.getCanonicalQuery();
+	}
+
+	/**
+	 * 读取用户在运行中补充的提示（{@code USER_STEERING}），按时间先后返回提示文本；没有时返回空列表。
+	 */
+	public static List<String> getSteeringTexts(OverAllState state) {
+		Optional<Object> value = state.value(USER_STEERING);
+		if (!value.isPresent() || !(value.get() instanceof List)) {
+			return Collections.emptyList();
+		}
+		List<String> texts = new ArrayList<>();
+		for (Object item : (List<?>) value.get()) {
+			if (item instanceof Map) {
+				Object text = ((Map<?, ?>) item).get("text");
+				if (text != null && StringUtils.isNotBlank(text.toString())) {
+					texts.add(text.toString());
+				}
+			}
+		}
+		return texts;
 	}
 
 }

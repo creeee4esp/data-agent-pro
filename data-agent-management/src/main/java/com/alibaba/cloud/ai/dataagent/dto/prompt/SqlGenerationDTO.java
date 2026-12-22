@@ -20,6 +20,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 
+import java.util.List;
+
 @AllArgsConstructor
 @Builder
 @Data
@@ -40,5 +42,8 @@ public class SqlGenerationDTO {
 	private String executionDescription;
 
 	private String dialect;
+
+	/** 用户在运行中暂停后补充的提示，按时间先后；没有时为空。 */
+	private List<String> userSteering;
 
 }

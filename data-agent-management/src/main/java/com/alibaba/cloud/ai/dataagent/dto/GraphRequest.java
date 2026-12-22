@@ -31,7 +31,7 @@ public class GraphRequest {
 	/** Stable chat-memory conversation identifier. */
 	private String conversationId;
 
-	/** Graph run identifier. Reused only when resuming human feedback. */
+	/** Graph run identifier. Reused only when resuming human feedback or a paused run. */
 	private String threadId;
 
 	private String query;
@@ -43,5 +43,11 @@ public class GraphRequest {
 	private boolean rejectedPlan;
 
 	private boolean nl2sqlOnly;
+
+	/** 恢复一次被用户暂停的运行（threadId 必填）。 */
+	private boolean resume;
+
+	/** 恢复时用户补充的提示，可为空。 */
+	private String steerText;
 
 }

@@ -21,6 +21,12 @@ public enum GraphEventType {
 
 	FINAL_ANSWER,
 
-	HUMAN_FEEDBACK_REQUIRED
+	HUMAN_FEEDBACK_REQUIRED,
+
+	/** 用户暂停了运行：nodeName 是被打断的节点，stepId / attempt 是它已输出的那段内容（没有输出时为空） */
+	PAUSED,
+
+	/** 恢复请求找不到暂停记录（已超时作废、被新问题作废，或已经恢复过） */
+	PAUSE_EXPIRED
 
 }

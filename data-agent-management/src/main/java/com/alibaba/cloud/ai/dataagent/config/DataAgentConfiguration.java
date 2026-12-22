@@ -207,6 +207,8 @@ public class DataAgentConfiguration implements DisposableBean {
 			// Human Review keys
 			keyStrategyHashMap.put(HUMAN_REVIEW_ENABLED, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(HUMAN_FEEDBACK_DATA, KeyStrategy.REPLACE);
+			// 运行中暂停后用户补充的提示（整列表写回，见 GraphServiceImpl.handleResume）
+			keyStrategyHashMap.put(USER_STEERING, KeyStrategy.REPLACE);
 			// Final result
 			keyStrategyHashMap.put(RESULT, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FINAL_ANSWER, KeyStrategy.REPLACE);

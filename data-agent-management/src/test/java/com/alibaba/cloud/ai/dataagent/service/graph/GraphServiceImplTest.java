@@ -89,7 +89,8 @@ class GraphServiceImplTest {
 
 		CompileConfig compileConfig = CompileConfig.builder().build();
 		graphService = new GraphServiceImpl(mockStateGraph, compileConfig, checkpointSaver, executor,
-				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener);
+				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener,
+				new InMemoryRunControlRegistry(), new com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties());
 	}
 
 	private void stubStreamDependencies() {

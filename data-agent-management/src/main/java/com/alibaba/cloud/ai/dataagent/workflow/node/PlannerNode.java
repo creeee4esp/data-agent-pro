@@ -96,7 +96,8 @@ public class PlannerNode implements NodeAction {
 				"semantic_model", semanticModel, "plan_validation_error", formatValidationError(validationError),
 				"format", beanOutputConverter.getFormat());
 		// 生成计划
-		String plannerPrompt = PromptConstant.getPlannerPromptTemplate().render(params);
+		String plannerPrompt = PromptHelper.appendSteering(PromptConstant.getPlannerPromptTemplate().render(params),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Planner prompt: as follows \n{}\n", plannerPrompt);
 
 		// 调用LLM生成计划

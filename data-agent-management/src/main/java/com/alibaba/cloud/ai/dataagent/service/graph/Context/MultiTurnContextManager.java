@@ -78,6 +78,35 @@ public class MultiTurnContextManager {
 	}
 
 	/**
+	 * 记下用户在这一轮运行中暂停后补充的提示；本轮结束写入历史时附在问题后面，下一轮对话能看到用户纠正过什么。
+	 * @param threadId conversation thread id
+	 * @param steering 提示文本
+	 */
+	public void addSteering(String threadId, String steering) {
+		if (StringUtils.isAnyBlank(threadId, steering)) {
+			return;
+		}
+		PendingTurn pending = pendingTurns.get(threadId);
+		if (pending != null) {
+			pending.steering.add(steering.trim());
+		}
+	}
+
+	/**
+	 * 丢掉本轮已经收到的计划输出。Planner 被暂停打断时调用：恢复后 Planner 会从头重跑，半截计划不能留在历史里。
+	 * @param threadId conversation thread id
+	 */
+	public void resetPlannerOutput(String threadId) {
+		if (StringUtils.isBlank(threadId)) {
+			return;
+		}
+		PendingTurn pending = pendingTurns.get(threadId);
+		if (pending != null) {
+			pending.planBuilder.setLength(0);
+		}
+	}
+
+	/**
 	 * Finalize current turn and add to history if planner output is available.
 	 * @param threadId conversation thread id
 	 */
@@ -95,7 +124,7 @@ public class MultiTurnContextManager {
 		String trimmedPlan = StringUtils.abbreviate(plan, properties.getMaxplanlength());
 		// 保留完整历史，不再按固定窗口裁剪；超出部分由异步摘要压缩
 		List<Message> messages = new ArrayList<>(chatMemoryRepository.findByConversationId(threadId));
-		messages.add(new UserMessage(pending.userQuestion));
+		messages.add(new UserMessage(pending.questionWithSteering()));
 		messages.add(new AssistantMessage(trimmedPlan));
 		chatMemoryRepository.saveAll(threadId, messages);
 		contextSummaryService.scheduleIfNeeded(threadId, ConversationTurn.fromMessages(messages).size());
@@ -167,8 +196,18 @@ public class MultiTurnContextManager {
 
 		private final StringBuilder planBuilder = new StringBuilder();
 
+		/** 运行中暂停后用户补充的提示，按时间先后 */
+		private final List<String> steering = new ArrayList<>();
+
 		private PendingTurn(String userQuestion) {
 			this.userQuestion = userQuestion;
+		}
+
+		private String questionWithSteering() {
+			if (steering.isEmpty()) {
+				return userQuestion;
+			}
+			return userQuestion + "\n（运行中补充：" + String.join("；", steering) + "）";
 		}
 
 	}

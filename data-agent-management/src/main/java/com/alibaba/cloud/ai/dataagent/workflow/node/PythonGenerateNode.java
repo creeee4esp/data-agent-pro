@@ -24,6 +24,7 @@ import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import com.alibaba.cloud.ai.dataagent.dto.planner.ExecutionStep;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
+import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.util.ChatResponseUtil;
 import com.alibaba.cloud.ai.dataagent.util.FluxUtil;
@@ -107,6 +108,8 @@ public class PythonGenerateNode implements NodeAction {
 		}
 
 		ExecutionStep executionStep = PlanProcessUtil.getCurrentExecutionStep(state);
+
+		userPrompt = PromptHelper.appendSteering(userPrompt, StateUtil.getSteeringTexts(state));
 
 		ExecutionStep.ToolParameters toolParameters = executionStep.getToolParameters();
 

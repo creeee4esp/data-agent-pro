@@ -62,8 +62,9 @@ public class FeasibilityAssessmentNode implements NodeAction {
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
 
 		// 构建可行性评估提示词
-		String prompt = PromptHelper.buildFeasibilityAssessmentPrompt(canonicalQuery, recalledSchema, evidence,
-				multiTurn);
+		String prompt = PromptHelper.appendSteering(
+				PromptHelper.buildFeasibilityAssessmentPrompt(canonicalQuery, recalledSchema, evidence, multiTurn),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Built feasibility assessment prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行可行性评估

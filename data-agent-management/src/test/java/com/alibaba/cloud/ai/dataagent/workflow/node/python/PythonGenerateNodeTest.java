@@ -139,6 +139,24 @@ class PythonGenerateNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_includesSteeringInUserPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state);
+		state.updateState(Map.of(USER_STEERING, List.of(Map.of("seq", 1, "text", "画成折线图"))));
+
+		when(llmService.call(anyString(), anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse("print('steered')")));
+
+		execute(pythonGenerateNode.apply(state), PYTHON_GENERATE_NODE_OUTPUT);
+
+		ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).call(anyString(), userPrompt.capture());
+		assertTrue(userPrompt.getValue().contains("<user_steering>"));
+		assertTrue(userPrompt.getValue().contains("画成折线图"));
+	}
+
+	@Test
 	void apply_withSchemaContext_includesSchemaInPrompt() throws Exception {
 		OverAllState state = createTestState();
 		setupBasicState(state);

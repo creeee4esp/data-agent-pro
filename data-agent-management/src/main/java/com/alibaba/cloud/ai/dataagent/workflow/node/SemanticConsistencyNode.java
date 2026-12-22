@@ -76,6 +76,7 @@ public class SemanticConsistencyNode implements NodeAction {
 			.schemaInfo(buildMixMacSqlDbPrompt(schemaDTO, true))
 			.userQuery(userQuery)
 			.evidence(evidence)
+			.userSteering(StateUtil.getSteeringTexts(state))
 			.build();
 		log.debug("Starting semantic consistency validation - SQL: {}", sql);
 		Flux<ChatResponse> validationResultFlux = nl2SqlService.performSemanticConsistency(semanticConsistencyDTO);

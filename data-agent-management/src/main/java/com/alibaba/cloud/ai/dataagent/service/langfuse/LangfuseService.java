@@ -58,6 +58,8 @@ public class LangfuseService {
 
 	private static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
 
+	private static final AttributeKey<Boolean> ATTR_PAUSED = AttributeKey.booleanKey("data_agent.paused");
+
 	private static final AttributeKey<String> ERROR_MESSAGE = AttributeKey.stringKey("error.message");
 
 	/** 每个 threadId 当前的根 span，供节点级子 span 作为父 span 挂载 */
@@ -169,6 +171,28 @@ public class LangfuseService {
 		}
 		catch (Exception e) {
 			log.error("Failed to record span error", e);
+		}
+		finally {
+			span.end();
+		}
+	}
+
+	/**
+	 * 结束 Span（用户暂停）：记下已输出的内容并标记 paused。恢复后另开一段根 span（graph-resume）。
+	 */
+	public void endSpanPaused(Span span, String threadId, String output) {
+		if (!enabled || span == null || !span.isRecording()) {
+			return;
+		}
+
+		try {
+			span.setAttribute(OUTPUT_VALUE, output != null ? output : "");
+			span.setAttribute(ATTR_PAUSED, true);
+			forgetRootSpan(threadId);
+			span.setStatus(StatusCode.OK);
+		}
+		catch (Exception e) {
+			log.error("Failed to end paused OTel span", e);
 		}
 		finally {
 			span.end();

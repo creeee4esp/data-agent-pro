@@ -98,6 +98,24 @@ class FeasibilityAssessmentNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_includesSteeringInPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		QueryEnhanceOutputDTO dto = TestFixtures.createQueryEnhanceDTO("查询销售额");
+		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto, TABLE_RELATION_OUTPUT, createSimpleSchema(), EVIDENCE,
+				"e", USER_STEERING, java.util.List.of(Map.of("seq", 1, "text", "只看华东区"))));
+		when(llmService.callUser(anyString(), any())).thenReturn(Flux.just(ChatResponseUtil.createPureResponse(
+				"{\"requirementType\":\"DATA_ANALYSIS\",\"language\":\"zh-CN\",\"content\":\"查询销售额\"}")));
+
+		execute(feasibilityAssessmentNode.apply(state), FEASIBILITY_ASSESSMENT_NODE_OUTPUT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture(), any());
+		assertTrue(prompt.getValue().contains("<user_steering>"));
+		assertTrue(prompt.getValue().contains("只看华东区"));
+	}
+
+	@Test
 	void apply_infeasibleQuery_returnsGeneratorWithOutput() throws Exception {
 		OverAllState state = createTestState();
 		QueryEnhanceOutputDTO dto = TestFixtures.createQueryEnhanceDTO("明天天气怎么样");

@@ -37,6 +37,7 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.EVIDENCE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.INPUT_KEY;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.MULTI_TURN_CONTEXT;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE_OUTPUT;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.USER_STEERING;
 import static com.alibaba.cloud.ai.dataagent.support.GraphNodeTestSupport.execute;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -97,6 +98,23 @@ class QueryEnhanceNodeTest {
 		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
 		verify(llmService).callUser(prompt.capture());
 		assertTrue(prompt.getValue().contains("之前查询了订单表"));
+	}
+
+	@Test
+	void apply_withUserSteering_includesSteeringInPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		state.updateState(Map.of(INPUT_KEY, "查询销售额", EVIDENCE, "e", USER_STEERING,
+				List.of(Map.of("seq", 1, "text", "销售额要扣掉退款"))));
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse("{\"canonical_query\":\"查询净销售额\"}")));
+
+		execute(queryEnhanceNode.apply(state), QUERY_ENHANCE_NODE_OUTPUT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture());
+		assertTrue(prompt.getValue().contains("<user_steering>"));
+		assertTrue(prompt.getValue().contains("销售额要扣掉退款"));
 	}
 
 	@Test

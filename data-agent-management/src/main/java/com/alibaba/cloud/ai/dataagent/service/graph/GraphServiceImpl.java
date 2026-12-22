@@ -19,6 +19,7 @@ import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.workflow.node.PlannerNode;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
@@ -26,20 +27,29 @@ import com.alibaba.cloud.ai.dataagent.service.graph.Context.StreamContext;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import com.alibaba.cloud.ai.graph.*;
 import com.alibaba.cloud.ai.graph.checkpoint.BaseCheckpointSaver;
+import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import io.opentelemetry.api.trace.Span;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,6 +60,9 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
 @Slf4j
 @Service
 public class GraphServiceImpl implements GraphService {
+
+	/** 恢复时一次提示的最大字数 */
+	static final int MAX_STEER_TEXT_CHARS = 2000;
 
 	private final CompiledGraph compiledGraph;
 
@@ -65,16 +78,22 @@ public class GraphServiceImpl implements GraphService {
 
 	private final NodeTracingLifecycleListener nodeTracingLifecycleListener;
 
+	private final RunControlRegistry runControlRegistry;
+
+	private final DataAgentProperties properties;
+
 	public GraphServiceImpl(StateGraph stateGraph, CompileConfig compileConfig, BaseCheckpointSaver checkpointSaver,
 			ExecutorService executorService, MultiTurnContextManager multiTurnContextManager,
-			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener)
-			throws GraphStateException {
+			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener,
+			RunControlRegistry runControlRegistry, DataAgentProperties properties) throws GraphStateException {
 		this.compiledGraph = stateGraph.compile(compileConfig);
 		this.checkpointSaver = checkpointSaver;
 		this.executor = executorService;
 		this.multiTurnContextManager = multiTurnContextManager;
 		this.langfuseReporter = langfuseReporter;
 		this.nodeTracingLifecycleListener = nodeTracingLifecycleListener;
+		this.runControlRegistry = runControlRegistry;
+		this.properties = properties;
 	}
 
 	@Override
@@ -93,7 +112,12 @@ public class GraphServiceImpl implements GraphService {
 
 	@Override
 	public void graphStreamProcess(Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink, GraphRequest graphRequest) {
-		boolean resuming = StringUtils.hasText(graphRequest.getHumanFeedbackContent());
+		if (graphRequest.isResume() && StringUtils.hasText(graphRequest.getSteerText())
+				&& graphRequest.getSteerText().trim().length() > MAX_STEER_TEXT_CHARS) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+					"steerText must not exceed " + MAX_STEER_TEXT_CHARS + " characters");
+		}
+		boolean resuming = graphRequest.isResume() || StringUtils.hasText(graphRequest.getHumanFeedbackContent());
 		if (!resuming) {
 			if (!StringUtils.hasText(graphRequest.getConversationId())) {
 				graphRequest.setConversationId(StringUtils.hasText(graphRequest.getThreadId())
@@ -102,7 +126,7 @@ public class GraphServiceImpl implements GraphService {
 			graphRequest.setThreadId(UUID.randomUUID().toString());
 		}
 		else if (!StringUtils.hasText(graphRequest.getThreadId())) {
-			throw new IllegalArgumentException("Graph run ID is required when resuming human feedback");
+			throw new IllegalArgumentException("Graph run ID is required when resuming a run");
 		}
 		if (!StringUtils.hasText(graphRequest.getConversationId())) {
 			// Compatibility for existing clients: their old threadId was both the
@@ -113,8 +137,12 @@ public class GraphServiceImpl implements GraphService {
 		// 创建或获取 StreamContext
 		StreamContext context = streamContextMap.computeIfAbsent(threadId, k -> new StreamContext());
 		context.setConversationId(graphRequest.getConversationId());
+		context.setAgentId(graphRequest.getAgentId());
 		context.setSink(sink);
-		if (StringUtils.hasText(graphRequest.getHumanFeedbackContent())) {
+		if (graphRequest.isResume()) {
+			handleResume(graphRequest);
+		}
+		else if (StringUtils.hasText(graphRequest.getHumanFeedbackContent())) {
 			handleHumanFeedback(graphRequest);
 		}
 		else {
@@ -149,6 +177,8 @@ public class GraphServiceImpl implements GraphService {
 		// Dispose the graph subscription before releasing its checkpoint so a
 		// cancelled run cannot write another checkpoint after the release.
 		releaseCheckpoint(RunnableConfig.builder().threadId(threadId).build());
+		// 停止一次已暂停的运行：暂停记录一并作废
+		runControlRegistry.remove(threadId);
 	}
 
 	@Override
@@ -199,6 +229,12 @@ public class GraphServiceImpl implements GraphService {
 		// 开始 Langfuse 追踪
 		Span span = langfuseReporter.startLLMSpan("graph-stream", graphRequest);
 		context.setSpan(span);
+
+		// 同一会话里还有暂停中的运行：用户已经开始问新问题，旧的作废（D6）
+		runControlRegistry.findPausedByConversation(conversationId).ifPresent(paused -> {
+			runControlRegistry.remove(paused.getThreadId());
+			discardPausedRun(paused);
+		});
 
 		String multiTurnContext = multiTurnContextManager.buildContext(conversationId);
 		multiTurnContextManager.beginTurn(conversationId, query);
@@ -255,6 +291,237 @@ public class GraphServiceImpl implements GraphService {
 		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
 	}
 
+	@Override
+	public PauseResult pauseStreamProcessing(String threadId) {
+		if (!StringUtils.hasText(threadId)) {
+			return PauseResult.of(PauseResult.Status.NOT_RUNNING);
+		}
+		RunnableConfig config = RunnableConfig.builder().threadId(threadId).build();
+		if (!streamContextMap.containsKey(threadId)) {
+			Optional<PausedRun> alreadyPaused = runControlRegistry.findPaused(threadId);
+			if (alreadyPaused.isPresent()) {
+				return PauseResult.paused(alreadyPaused.get());
+			}
+			boolean awaitingReview = latestCheckpoint(config).map(cp -> HUMAN_FEEDBACK_NODE.equals(cp.getNextNodeId()))
+				.orElse(false);
+			return PauseResult
+				.of(awaitingReview ? PauseResult.Status.AWAITING_HUMAN_FEEDBACK : PauseResult.Status.NOT_RUNNING);
+		}
+		// 还没有任何 checkpoint 时无法从断点恢复；马上要结束或进入计划审批时也不暂停。这些情况下运行照常继续
+		Optional<Checkpoint> current = latestCheckpoint(config);
+		if (!current.isPresent() || StateGraph.END.equals(current.get().getNextNodeId())) {
+			return PauseResult.of(PauseResult.Status.NOT_PAUSABLE);
+		}
+		if (HUMAN_FEEDBACK_NODE.equals(current.get().getNextNodeId())) {
+			return PauseResult.of(PauseResult.Status.AWAITING_HUMAN_FEEDBACK);
+		}
+		// 先从 map 里移除：之后前端关闭旧 SSE 触发的 clientDisconnected 找不到 context，直接忽略，不会删掉 checkpoint
+		StreamContext context = streamContextMap.remove(threadId);
+		if (context == null) {
+			return pauseStreamProcessing(threadId);
+		}
+		context.disposeRun();
+
+		Optional<Checkpoint> checkpoint = latestCheckpoint(config);
+		String nextNode = checkpoint.map(Checkpoint::getNextNodeId).orElse(null);
+		if (nextNode == null || StateGraph.END.equals(nextNode) || HUMAN_FEEDBACK_NODE.equals(nextNode)) {
+			// 取消订阅的同时运行刚好跑完或进入计划审批，已经无法正常收尾：按停止处理（极少发生）
+			log.info("Run {} reached {} while pausing; treating the pause as a stop", threadId, nextNode);
+			streamContextMap.put(threadId, context);
+			stopStreamProcessing(threadId);
+			return PauseResult.of(PauseResult.Status.NOT_PAUSABLE);
+		}
+
+		PausedRun run = buildPausedRun(threadId, context, nextNode);
+		runControlRegistry.savePaused(run);
+		log.info("Paused run {} before node {} (partial step: {})", threadId, nextNode, run.getInterruptedStepId());
+
+		if (context.getSpan() != null) {
+			langfuseReporter.endSpanPaused(context.getSpan(), threadId, context.getCollectedOutput());
+		}
+		nodeTracingLifecycleListener.interruptThread(threadId);
+
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = context.getSink();
+		if (sink != null && sink.currentSubscriberCount() > 0) {
+			sink.tryEmitNext(ServerSentEvent
+				.builder(GraphNodeResponse.builder()
+					.agentId(run.getAgentId())
+					.threadId(threadId)
+					.eventType(GraphEventType.PAUSED)
+					.nodeName(nextNode)
+					.stepId(run.getInterruptedStepId())
+					.attempt(run.getInterruptedAttempt())
+					.textType(TextType.TEXT)
+					.build())
+				.build());
+			sink.tryEmitNext(ServerSentEvent.builder(GraphNodeResponse.complete(run.getAgentId(), threadId))
+				.event(STREAM_EVENT_COMPLETE)
+				.build());
+		}
+		context.cleanup();
+		return PauseResult.paused(run);
+	}
+
+	private PausedRun buildPausedRun(String threadId, StreamContext context, String nextNode) {
+		String stepId = null;
+		Integer attempt = null;
+		Map<String, Integer> attempts;
+		int stepSequence;
+		synchronized (context) {
+			// 流式输出里的节点名是类名（SqlGenerateNode），checkpoint 里是节点 id（SQL_GENERATE_NODE）
+			if (context.getActiveNode() != null && context.getActiveNode().equals(nodeClassName(nextNode))) {
+				stepId = context.getActiveStepId();
+				attempt = context.getActiveAttempt();
+			}
+			attempts = new HashMap<>(context.getNodeAttempts());
+			stepSequence = context.getStepSequence();
+		}
+		return PausedRun.builder()
+			.threadId(threadId)
+			.conversationId(context.getConversationId())
+			.agentId(context.getAgentId())
+			.pausedAt(Instant.now())
+			.interruptedNode(nextNode)
+			.interruptedStepId(stepId)
+			.interruptedAttempt(attempt)
+			.stepSequence(stepSequence)
+			.nodeAttempts(attempts)
+			.build();
+	}
+
+	/** 节点 id 转成流式输出里用的类名：SQL_GENERATE_NODE → SqlGenerateNode。 */
+	static String nodeClassName(String nodeId) {
+		StringBuilder sb = new StringBuilder();
+		for (String part : nodeId.toLowerCase(Locale.ROOT).split("_")) {
+			if (!part.isEmpty()) {
+				sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+			}
+		}
+		return sb.toString();
+	}
+
+	private void handleResume(GraphRequest graphRequest) {
+		String threadId = graphRequest.getThreadId();
+		StreamContext context = streamContextMap.get(threadId);
+		if (context == null || context.getSink() == null) {
+			throw new IllegalStateException("StreamContext not found for threadId: " + threadId);
+		}
+		RunnableConfig baseConfig = RunnableConfig.builder().threadId(threadId).build();
+		Optional<PausedRun> found = runControlRegistry.findPaused(threadId);
+		Optional<Checkpoint> checkpoint = found.isPresent() ? latestCheckpoint(baseConfig) : Optional.empty();
+		if (!found.isPresent() || !checkpoint.isPresent()) {
+			log.info("No paused run to resume for threadId: {}", threadId);
+			runControlRegistry.remove(threadId);
+			emitPauseExpired(graphRequest, context);
+			return;
+		}
+		PausedRun run = found.get();
+		String conversationId = run.getConversationId();
+		graphRequest.setConversationId(conversationId);
+		context.setConversationId(conversationId);
+		context.restoreSteps(run.getStepSequence(), run.getNodeAttempts());
+		Span span = langfuseReporter.startLLMSpan("graph-resume", graphRequest);
+		context.setSpan(span);
+
+		Map<String, Object> stateUpdate = new HashMap<>();
+		String steer = StringUtils.hasText(graphRequest.getSteerText()) ? graphRequest.getSteerText().trim() : null;
+		if (steer != null) {
+			stateUpdate.put(USER_STEERING,
+					appendSteering(checkpoint.get().getState().get(USER_STEERING), steer, run.getInterruptedNode()));
+			multiTurnContextManager.addSteering(conversationId, steer);
+		}
+		if (PLANNER_NODE.equals(run.getInterruptedNode())) {
+			multiTurnContextManager.resetPlannerOutput(conversationId);
+		}
+
+		RunnableConfig resumeConfig;
+		try {
+			// 返回的 config 带着新 checkpoint 的 id，stream(null, config) 据此从断点恢复
+			resumeConfig = compiledGraph.updateState(baseConfig, stateUpdate);
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("Failed to update graph state for resume", e);
+		}
+		runControlRegistry.remove(threadId);
+		log.info("Resuming run {} from node {} (steering: {})", threadId, run.getInterruptedNode(), steer != null);
+		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(null, resumeConfig);
+		subscribeToFlux(context, nodeOutputFlux, graphRequest, graphRequest.getAgentId(), threadId);
+	}
+
+	/** 在已有提示后面追加一条。旧值来自 checkpoint，只读取 List<Map> 形式的条目。 */
+	private static List<Map<String, Object>> appendSteering(Object existing, String text, String atNode) {
+		List<Map<String, Object>> steering = new ArrayList<>();
+		if (existing instanceof List) {
+			for (Object item : (List<?>) existing) {
+				if (item instanceof Map) {
+					steering.add(new HashMap<>(castMap((Map<?, ?>) item)));
+				}
+			}
+		}
+		Map<String, Object> entry = new HashMap<>();
+		entry.put("seq", steering.size() + 1);
+		entry.put("text", text);
+		entry.put("atNode", atNode);
+		entry.put("time", Instant.now().toString());
+		steering.add(entry);
+		return steering;
+	}
+
+	private static Map<String, Object> castMap(Map<?, ?> map) {
+		Map<String, Object> result = new HashMap<>();
+		map.forEach((k, v) -> result.put(String.valueOf(k), v));
+		return result;
+	}
+
+	private void emitPauseExpired(GraphRequest request, StreamContext context) {
+		streamContextMap.remove(request.getThreadId(), context);
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = context.getSink();
+		if (sink != null) {
+			sink.tryEmitNext(ServerSentEvent
+				.builder(GraphNodeResponse.builder()
+					.agentId(request.getAgentId())
+					.threadId(request.getThreadId())
+					.eventType(GraphEventType.PAUSE_EXPIRED)
+					.textType(TextType.TEXT)
+					.build())
+				.build());
+			sink.tryEmitNext(
+					ServerSentEvent.builder(GraphNodeResponse.complete(request.getAgentId(), request.getThreadId()))
+						.event(STREAM_EVENT_COMPLETE)
+						.build());
+		}
+		context.cleanup();
+	}
+
+	/**
+	 * 作废超时没人恢复的暂停（D5）：删除 checkpoint、丢掉这一轮的多轮记忆、清理 Langfuse 侧的计数器。
+	 */
+	@Scheduled(fixedDelayString = "${spring.ai.alibaba.data-agent.run-control.cleanup-interval-ms:60000}")
+	public void cleanupExpiredPausedRuns() {
+		Instant cutoff = Instant.now().minus(properties.getRunControl().getPauseTimeout());
+		for (PausedRun run : runControlRegistry.removeExpired(cutoff)) {
+			log.info("Paused run {} expired; discarding its checkpoint", run.getThreadId());
+			discardPausedRun(run);
+		}
+	}
+
+	private void discardPausedRun(PausedRun run) {
+		releaseCheckpoint(RunnableConfig.builder().threadId(run.getThreadId()).build());
+		multiTurnContextManager.discardPending(run.getConversationId());
+		nodeTracingLifecycleListener.finishThread(run.getThreadId());
+	}
+
+	private Optional<Checkpoint> latestCheckpoint(RunnableConfig config) {
+		try {
+			Optional<Checkpoint> checkpoint = checkpointSaver.get(config);
+			return checkpoint == null ? Optional.empty() : checkpoint;
+		}
+		catch (Exception e) {
+			log.warn("Unable to inspect checkpoint for threadId: {}", config.threadId().orElse("unknown"), e);
+			return Optional.empty();
+		}
+	}
+
 	/**
 	 * 订阅 Flux 并原子性地设置 Disposable 线程安全：使用 synchronized 确保 Disposable 设置的原子性
 	 * @param context 流式处理上下文
@@ -275,7 +542,7 @@ public class GraphServiceImpl implements GraphService {
 					error -> handleStreamError(graphRequest, error), () -> handleStreamComplete(graphRequest));
 			// 原子性地设置 Disposable，如果已经清理则立即释放
 			synchronized (context) {
-				if (context.isCleaned()) {
+				if (context.isCleaned() || context.isRunDisposed()) {
 					// 如果已经清理，立即释放刚创建的 Disposable
 					if (disposable != null && !disposable.isDisposed()) {
 						disposable.dispose();

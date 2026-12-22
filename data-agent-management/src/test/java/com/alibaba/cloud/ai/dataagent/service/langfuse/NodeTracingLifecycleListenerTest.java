@@ -399,6 +399,30 @@ class NodeTracingLifecycleListenerTest {
 	}
 
 	/**
+	 * 用户暂停：挂着的节点 span 结束并标记为 interrupted（不算失败），attempt 计数器保留，恢复后重跑记为第 2 次。
+	 */
+	@Test
+	void interruptThread_endsDanglingSpanAsInterruptedAndKeepsAttemptCounters() {
+		listener.before(SQL_GENERATE_NODE, new HashMap<>(), config, 1L);
+
+		listener.interruptThread(THREAD_ID);
+
+		SpanData interrupted = onlyNodeSpan();
+		assertTrue(interrupted.hasEnded());
+		assertEquals(Boolean.TRUE, interrupted.getAttributes().get(AttributeKey.booleanKey("data_agent.interrupted")));
+		assertEquals("WARNING", interrupted.getAttributes().get(AttributeKey.stringKey("langfuse.observation.level")));
+		assertNotEquals(StatusCode.ERROR, interrupted.getStatus().getStatusCode());
+		exporter.clear();
+
+		Map<String, Object> state = new HashMap<>();
+		listener.before(SQL_GENERATE_NODE, state, config, 2L);
+		state.put(SQL_GENERATE_OUTPUT, "SELECT 1");
+		listener.after(SQL_GENERATE_NODE, state, config, 3L);
+
+		assertEquals(2L, onlyNodeSpan().getAttributes().get(ATTEMPT));
+	}
+
+	/**
 	 * 断开后 attempt 计数器必须清零，否则同一 threadId 被复用时 attempt 会从旧值接着涨。
 	 */
 	@Test

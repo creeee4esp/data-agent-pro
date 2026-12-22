@@ -18,9 +18,11 @@ package com.alibaba.cloud.ai.dataagent.controller;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.service.graph.GraphService;
+import com.alibaba.cloud.ai.dataagent.service.graph.PauseResult;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
@@ -29,6 +31,9 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.STREAM_EVENT_COMPLETE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.STREAM_EVENT_ERROR;
@@ -55,7 +60,9 @@ public class GraphController {
 			@RequestParam(value = "humanFeedback", required = false) boolean humanFeedback,
 			@RequestParam(value = "humanFeedbackContent", required = false) String humanFeedbackContent,
 			@RequestParam(value = "rejectedPlan", required = false) boolean rejectedPlan,
-			@RequestParam(value = "nl2sqlOnly", required = false) boolean nl2sqlOnly, ServerHttpResponse response) {
+			@RequestParam(value = "nl2sqlOnly", required = false) boolean nl2sqlOnly,
+			@RequestParam(value = "resume", required = false) boolean resume,
+			@RequestParam(value = "steerText", required = false) String steerText, ServerHttpResponse response) {
 		// Set SSE-related HTTP headers
 		response.getHeaders().add("Cache-Control", "no-cache");
 		response.getHeaders().add("Connection", "keep-alive");
@@ -72,6 +79,8 @@ public class GraphController {
 			.humanFeedbackContent(humanFeedbackContent)
 			.rejectedPlan(rejectedPlan)
 			.nl2sqlOnly(nl2sqlOnly)
+			.resume(resume)
+			.steerText(steerText)
 			.build();
 		graphService.graphStreamProcess(sink, request);
 
@@ -115,6 +124,28 @@ public class GraphController {
 			graphService.stopStreamProcessingByConversationId(conversationId);
 		}
 		return ResponseEntity.noContent().build();
+	}
+
+	/**
+	 * 暂停正在运行的图。200：已暂停，返回被打断的节点；404：不在运行；409：正在等计划审批，或暂时无法暂停（刚开始运行 / 马上结束）。
+	 */
+	@PostMapping("/stream/pause")
+	public ResponseEntity<Map<String, Object>> pauseStream(@RequestParam("threadId") String threadId) {
+		PauseResult result = graphService.pauseStreamProcessing(threadId);
+		Map<String, Object> body = new HashMap<>();
+		body.put("threadId", threadId);
+		body.put("status", result.getStatus().name());
+		switch (result.getStatus()) {
+			case PAUSED:
+				body.put("node", result.getRun().getInterruptedNode());
+				body.put("stepId", result.getRun().getInterruptedStepId());
+				body.put("attempt", result.getRun().getInterruptedAttempt());
+				return ResponseEntity.ok(body);
+			case NOT_RUNNING:
+				return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
+			default:
+				return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+		}
 	}
 
 }

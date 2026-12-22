@@ -19,6 +19,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 
+import java.util.List;
+
 @AllArgsConstructor
 @Builder
 @Data
@@ -35,5 +37,8 @@ public class SemanticConsistencyDTO {
 	private String userQuery;
 
 	private String evidence;
+
+	/** 用户在运行中暂停后补充的提示，按时间先后；没有时为空。 */
+	private List<String> userSteering;
 
 }

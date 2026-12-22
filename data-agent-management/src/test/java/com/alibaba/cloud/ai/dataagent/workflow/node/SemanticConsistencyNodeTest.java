@@ -110,6 +110,23 @@ class SemanticConsistencyNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_passesSteeringToValidation() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state, "SELECT 1");
+		state.updateState(Map.of(USER_STEERING, java.util.List.of(Map.of("seq", 1, "text", "扣掉退款"))));
+
+		when(nl2SqlService.performSemanticConsistency(any(SemanticConsistencyDTO.class)))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse("{\"passed\":true,\"reason\":\"ok\"}")));
+
+		execute(semanticConsistencyNode.apply(state), SEMANTIC_CONSISTENCY_NODE_OUTPUT);
+
+		ArgumentCaptor<SemanticConsistencyDTO> requestCaptor = ArgumentCaptor.forClass(SemanticConsistencyDTO.class);
+		verify(nl2SqlService).performSemanticConsistency(requestCaptor.capture());
+		assertEquals(java.util.List.of("扣掉退款"), requestCaptor.getValue().getUserSteering());
+	}
+
+	@Test
 	void apply_invalidSql_returnsGeneratorWithFailOutput() throws Exception {
 		OverAllState state = createTestState();
 		setupBasicState(state, "SELECT * FROM nonexistent");

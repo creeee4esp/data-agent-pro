@@ -158,6 +158,11 @@ public final class Constant {
 	// Human feedback data payload
 	public static final String HUMAN_FEEDBACK_DATA = "HUMAN_FEEDBACK_DATA";
 
+	/**
+	 * 用户在运行中暂停后补充的提示，{@code List<Map>}，每条 {seq, text, atNode, time}，按时间先后排列。
+	 */
+	public static final String USER_STEERING = "USER_STEERING";
+
 	// StreamEvent 常量
 	public static final String STREAM_EVENT_COMPLETE = "complete";
 

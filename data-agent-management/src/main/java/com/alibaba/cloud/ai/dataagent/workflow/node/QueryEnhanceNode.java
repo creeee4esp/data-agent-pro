@@ -57,7 +57,9 @@ public class QueryEnhanceNode implements NodeAction {
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
 
 		// 构建查询处理提示
-		String prompt = PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence);
+		String prompt = PromptHelper.appendSteering(
+				PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Built query enhance prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行查询处理

@@ -116,6 +116,23 @@ class PythonAnalyzeNodeTest {
 	}
 
 	@Test
+	void apply_withUserSteering_includesSteeringInPrompt() throws Exception {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(USER_STEERING, new ReplaceStrategy());
+		setupBasicState(state);
+		state.updateState(Map.of(USER_STEERING, List.of(Map.of("seq", 1, "text", "结论只写三条"))));
+
+		when(llmService.callSystem(anyString())).thenReturn(Flux.just(ChatResponseUtil.createPureResponse("ok")));
+
+		execute(pythonAnalyzeNode.apply(state), PYTHON_ANALYSIS_NODE_OUTPUT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callSystem(prompt.capture());
+		assertTrue(prompt.getValue().contains("<user_steering>"));
+		assertTrue(prompt.getValue().contains("结论只写三条"));
+	}
+
+	@Test
 	void apply_llmFailure_throwsException() {
 		OverAllState state = createTestState();
 		setupBasicState(state);
