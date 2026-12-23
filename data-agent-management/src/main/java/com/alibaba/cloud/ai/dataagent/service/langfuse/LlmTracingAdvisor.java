@@ -202,11 +202,10 @@ public class LlmTracingAdvisor implements CallAdvisor, StreamAdvisor {
 			if (model != null) {
 				span.setAttribute(RESPONSE_MODEL, model);
 			}
-			if (usage != null) {
+			if (usage != null && !recordUsageDetails(span, usage)) {
 				span.setAttribute(PROMPT_TOKENS, toLong(usage.getPromptTokens()));
 				span.setAttribute(COMPLETION_TOKENS, toLong(usage.getCompletionTokens()));
 				span.setAttribute(TOTAL_TOKENS, toLong(usage.getTotalTokens()));
-				recordUsageDetails(span, usage);
 			}
 			if (error != null) {
 				span.recordException(error);
@@ -226,23 +225,28 @@ public class LlmTracingAdvisor implements CallAdvisor, StreamAdvisor {
 	 * 写入缓存命中和推理token的细分用量。只有OpenAI兼容接口的原始用量(OpenAiApi.Usage)里有这些字段
 	 * <p>
 	 * 工具调用多轮循环后 Spring AI 返回的是累加出来的 DefaultUsage，不带原始用量，这时只保留 gen_ai.usage.*
+	 * <p>
+	 * Langfuse 有 usage_details 时不用 gen_ai.usage.*，但会把所有属性抄进 metadata，所以写成功后调用方不再写
+	 * gen_ai.usage.*，避免重复。
+	 * @return 是否写入了 usage_details
 	 */
-	private static void recordUsageDetails(Span span, Usage usage) {
+	private static boolean recordUsageDetails(Span span, Usage usage) {
 		Map<String, Long> details = usageDetails(usage);
 		if (details == null) {
-			return;
+			return false;
 		}
 		try {
 			span.setAttribute(USAGE_DETAILS, JsonUtil.getObjectMapper().writeValueAsString(details));
 		}
 		catch (JsonProcessingException e) {
 			log.warn("Failed to serialize usage details", e);
-			return;
+			return false;
 		}
 		long prompt = details.get("input") + details.get("input_cached_tokens");
 		if (prompt > 0) {
 			span.setAttribute(CACHE_HIT_RATIO, details.get("input_cached_tokens") / (double) prompt);
 		}
+		return true;
 	}
 
 	/**

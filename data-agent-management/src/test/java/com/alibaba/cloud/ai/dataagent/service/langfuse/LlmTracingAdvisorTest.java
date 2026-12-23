@@ -143,7 +143,9 @@ class LlmTracingAdvisorTest {
 				"{\"input\":177,\"input_cached_tokens\":1152,\"output\":3,\"output_reasoning_tokens\":0,\"total\":1332}",
 				llm.getAttributes().get(USAGE_DETAILS));
 		assertEquals(1152 / 1329.0, llm.getAttributes().get(CACHE_HIT_RATIO), 1e-9);
-		assertEquals(1329L, llm.getAttributes().get(PROMPT_TOKENS));
+		// 有了细分用量就不再写 gen_ai.usage.*，免得 Langfuse metadata 里重复
+		assertNull(llm.getAttributes().get(PROMPT_TOKENS));
+		assertNull(llm.getAttributes().get(TOTAL_TOKENS));
 	}
 
 	@Test
@@ -157,6 +159,7 @@ class LlmTracingAdvisorTest {
 		assertEquals("{\"input\":25,\"input_cached_tokens\":0,\"output\":3,\"output_reasoning_tokens\":2,\"total\":30}",
 				llm.getAttributes().get(USAGE_DETAILS));
 		assertEquals(0.0, llm.getAttributes().get(CACHE_HIT_RATIO), 1e-9);
+		assertNull(llm.getAttributes().get(TOTAL_TOKENS));
 	}
 
 	@Test
