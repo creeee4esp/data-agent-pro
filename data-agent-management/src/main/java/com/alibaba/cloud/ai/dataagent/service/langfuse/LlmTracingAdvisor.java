@@ -36,6 +36,7 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -77,6 +78,17 @@ public class LlmTracingAdvisor implements CallAdvisor, StreamAdvisor {
 	private static final AttributeKey<Long> COMPLETION_TOKENS = AttributeKey.longKey("gen_ai.usage.completion_tokens");
 
 	private static final AttributeKey<Long> TOTAL_TOKENS = AttributeKey.longKey("gen_ai.usage.total_tokens");
+
+	/**
+	 * Langfuse 按这里的JSON记usage，优先于gen_ai.usage.*, 可以带缓存命中、推理token等细分项
+	 */
+	private static final AttributeKey<String> USAGE_DETAILS = AttributeKey
+		.stringKey("langfuse.observation.usage_details");
+
+	/**
+	 * 本次调用输入里命中前缀缓存的比例(0~1), 进Langfuse的metadata
+	 */
+	private static final AttributeKey<Double> CACHE_HIT_RATIO = AttributeKey.doubleKey("data_agent.cache_hit_ratio");
 
 	private final Tracer tracer;
 
@@ -194,6 +206,7 @@ public class LlmTracingAdvisor implements CallAdvisor, StreamAdvisor {
 				span.setAttribute(PROMPT_TOKENS, toLong(usage.getPromptTokens()));
 				span.setAttribute(COMPLETION_TOKENS, toLong(usage.getCompletionTokens()));
 				span.setAttribute(TOTAL_TOKENS, toLong(usage.getTotalTokens()));
+				recordUsageDetails(span, usage);
 			}
 			if (error != null) {
 				span.recordException(error);
@@ -207,6 +220,51 @@ public class LlmTracingAdvisor implements CallAdvisor, StreamAdvisor {
 			span.end();
 		}
 
+	}
+
+	/**
+	 * 写入缓存命中和推理token的细分用量。只有OpenAI兼容接口的原始用量(OpenAiApi.Usage)里有这些字段
+	 * <p>
+	 * 工具调用多轮循环后 Spring AI 返回的是累加出来的 DefaultUsage，不带原始用量，这时只保留 gen_ai.usage.*
+	 */
+	private static void recordUsageDetails(Span span, Usage usage) {
+		Map<String, Long> details = usageDetails(usage);
+		if (details == null) {
+			return;
+		}
+		try {
+			span.setAttribute(USAGE_DETAILS, JsonUtil.getObjectMapper().writeValueAsString(details));
+		}
+		catch (JsonProcessingException e) {
+			log.warn("Failed to serialize usage details", e);
+			return;
+		}
+		long prompt = details.get("input") + details.get("input_cached_tokens");
+		if (prompt > 0) {
+			span.setAttribute(CACHE_HIT_RATIO, details.get("input_cached_tokens") / (double) prompt);
+		}
+	}
+
+	/**
+	 * 按Langfuse的OpenAI用量口径拆分: input只算未命中缓存的部分,output只算非推理部分，各项相加等于total
+	 */
+	static Map<String, Long> usageDetails(Usage usage) {
+		if (!(usage.getNativeUsage() instanceof OpenAiApi.Usage nativeUsage)) {
+			return null;
+		}
+		long prompt = toLong(usage.getPromptTokens());
+		long completion = toLong(usage.getCompletionTokens());
+		long cached = nativeUsage.promptTokensDetails() == null ? 0L
+				: Math.min(prompt, toLong(nativeUsage.promptTokensDetails().cachedTokens()));
+		long reasoning = nativeUsage.completionTokenDetails() == null ? 0
+				: Math.min(completion, toLong(nativeUsage.completionTokenDetails().reasoningTokens()));
+		Map<String, Long> details = new LinkedHashMap<>();
+		details.put("input", prompt - cached);
+		details.put("input_cached_tokens", cached);
+		details.put("output", completion - reasoning);
+		details.put("output_reasoning_tokens", reasoning);
+		details.put("total", prompt + completion);
+		return details;
 	}
 
 	/** 把消息列表转成 [{"role":"user","content":"..."}]，Langfuse 会按对话形式展示。 */

@@ -38,6 +38,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.api.OpenAiApi;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
@@ -48,6 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,6 +72,11 @@ class LlmTracingAdvisorTest {
 	private static final AttributeKey<Long> PROMPT_TOKENS = AttributeKey.longKey("gen_ai.usage.prompt_tokens");
 
 	private static final AttributeKey<Long> TOTAL_TOKENS = AttributeKey.longKey("gen_ai.usage.total_tokens");
+
+	private static final AttributeKey<String> USAGE_DETAILS = AttributeKey
+		.stringKey("langfuse.observation.usage_details");
+
+	private static final AttributeKey<Double> CACHE_HIT_RATIO = AttributeKey.doubleKey("data_agent.cache_hit_ratio");
 
 	private final RecordingExporter exporter = new RecordingExporter();
 
@@ -118,6 +125,38 @@ class LlmTracingAdvisorTest {
 		assertEquals("deepseek-chat-v1", llm.getAttributes().get(RESPONSE_MODEL));
 		assertEquals(100L, llm.getAttributes().get(PROMPT_TOKENS));
 		assertEquals(120L, llm.getAttributes().get(TOTAL_TOKENS));
+		// 没有原始用量（比如工具循环累加后的 DefaultUsage）时不写细分用量
+		assertNull(llm.getAttributes().get(USAGE_DETAILS));
+		assertNull(llm.getAttributes().get(CACHE_HIT_RATIO));
+	}
+
+	@Test
+	void call_withOpenAiNativeUsage_recordsCachedTokensAndHitRatio() {
+		// 和实测 DeepSeek 第二次请求的用量一致：1329 个输入 token 里 1152 个命中缓存
+		model.callUsage = new DefaultUsage(1329, 3, 1332,
+				new OpenAiApi.Usage(3, 1329, 1332, new OpenAiApi.Usage.PromptTokensDetails(null, 1152), null));
+
+		chatClient.prompt().user("q").call().content();
+
+		SpanData llm = only("llm");
+		assertEquals(
+				"{\"input\":177,\"input_cached_tokens\":1152,\"output\":3,\"output_reasoning_tokens\":0,\"total\":1332}",
+				llm.getAttributes().get(USAGE_DETAILS));
+		assertEquals(1152 / 1329.0, llm.getAttributes().get(CACHE_HIT_RATIO), 1e-9);
+		assertEquals(1329L, llm.getAttributes().get(PROMPT_TOKENS));
+	}
+
+	@Test
+	void stream_withOpenAiNativeUsage_splitsReasoningTokensOutOfOutput() {
+		model.streamUsage = new DefaultUsage(25, 5, 30,
+				new OpenAiApi.Usage(5, 25, 30, null, new OpenAiApi.Usage.CompletionTokenDetails(2, null, null, null)));
+
+		chatClient.prompt().user("q").stream().content().collectList().block();
+
+		SpanData llm = only("llm");
+		assertEquals("{\"input\":25,\"input_cached_tokens\":0,\"output\":3,\"output_reasoning_tokens\":2,\"total\":30}",
+				llm.getAttributes().get(USAGE_DETAILS));
+		assertEquals(0.0, llm.getAttributes().get(CACHE_HIT_RATIO), 1e-9);
 	}
 
 	@Test
@@ -192,17 +231,21 @@ class LlmTracingAdvisorTest {
 
 		boolean failCall;
 
+		DefaultUsage callUsage = new DefaultUsage(100, 20);
+
+		DefaultUsage streamUsage = new DefaultUsage(25, 5);
+
 		@Override
 		public ChatResponse call(Prompt prompt) {
 			if (failCall) {
 				throw new IllegalStateException("model unavailable");
 			}
-			return response("答案", new DefaultUsage(100, 20));
+			return response("答案", callUsage);
 		}
 
 		@Override
 		public Flux<ChatResponse> stream(Prompt prompt) {
-			return Flux.just(response("分块一", null), response("分块二", new DefaultUsage(25, 5)));
+			return Flux.just(response("分块一", null), response("分块二", streamUsage));
 		}
 
 		private static ChatResponse response(String text, DefaultUsage usage) {
