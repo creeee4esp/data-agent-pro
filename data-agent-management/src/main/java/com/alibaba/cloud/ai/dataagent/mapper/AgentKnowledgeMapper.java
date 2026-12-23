@@ -127,9 +127,10 @@ public interface AgentKnowledgeMapper {
 			WHERE embedding_status = 'PENDING'
 			  AND is_recall = 1
 			  AND is_deleted = 0
+			  AND updated_time < #{beforeTime}
 			ORDER BY id
 			""")
-	List<AgentKnowledge> selectPendingAndRecalled();
+	List<AgentKnowledge> selectPendingAndRecalled(@Param("beforeTime") LocalDateTime beforeTime);
 
 	/** 未删除的知识及其召回开关（启动时把召回开关同步到向量库用）。 */
 	@Select("""

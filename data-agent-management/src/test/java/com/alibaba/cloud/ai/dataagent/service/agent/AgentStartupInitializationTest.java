@@ -21,25 +21,33 @@ import com.alibaba.cloud.ai.dataagent.entity.Agent;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.entity.BusinessKnowledge;
+import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.ModelConfigDataService;
 import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeService;
+import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.ApplicationArguments;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -79,6 +87,10 @@ class AgentStartupInitializationTest {
 
 	private AgentStartupInitialization initialization;
 
+	private KnowledgeEmbeddingQueue embeddingQueue;
+
+	private DataAgentProperties properties;
+
 	@BeforeEach
 	void setUp() {
 		// 部分用例不走 run()，这两个打桩用不到，设为 lenient
@@ -87,9 +99,11 @@ class AgentStartupInitializationTest {
 			return null;
 		}).when(executorService).execute(any(Runnable.class));
 		lenient().when(agentService.findByStatus("published")).thenReturn(List.of());
+		embeddingQueue = mock(KnowledgeEmbeddingQueue.class);
+		properties = new DataAgentProperties();
 		initialization = new AgentStartupInitialization(agentService, agentVectorStoreService, agentDatasourceService,
 				businessKnowledgeService, agentKnowledgeService, businessKnowledgeMapper, agentKnowledgeMapper,
-				modelConfigDataService, executorService);
+				modelConfigDataService, executorService, embeddingQueue, properties);
 	}
 
 	@Test
@@ -99,19 +113,71 @@ class AgentStartupInitializationTest {
 		initialization.run(applicationArguments);
 
 		verify(businessKnowledgeMapper, never()).selectAll();
-		verify(agentKnowledgeMapper, never()).selectPendingAndRecalled();
+		verify(agentKnowledgeMapper, never()).selectPendingAndRecalled(any());
 	}
 
 	@Test
 	void run_withActiveEmbeddingModel_checksBothPendingKnowledgeSources() {
 		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(ModelConfigDTO.builder().build());
 		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of());
-		when(agentKnowledgeMapper.selectPendingAndRecalled()).thenReturn(List.of());
+		when(agentKnowledgeMapper.selectPendingAndRecalled(any())).thenReturn(List.of());
 
 		initialization.run(applicationArguments);
 
 		verify(businessKnowledgeMapper).selectAll();
-		verify(agentKnowledgeMapper).selectPendingAndRecalled();
+		verify(agentKnowledgeMapper).selectPendingAndRecalled(any());
+	}
+
+	/** 启动时本进程没有排队中的任务：所有 PENDING 都要重新提交，不加时间条件。 */
+	@Test
+	void run_atStartup_recoversAllPendingRegardlessOfAge() {
+		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(ModelConfigDTO.builder().build());
+		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of());
+		when(agentKnowledgeMapper.selectPendingAndRecalled(any())).thenReturn(List.of());
+		LocalDateTime before = LocalDateTime.now();
+
+		initialization.run(applicationArguments);
+
+		ArgumentCaptor<LocalDateTime> cutoff = ArgumentCaptor.forClass(LocalDateTime.class);
+		verify(agentKnowledgeMapper).selectPendingAndRecalled(cutoff.capture());
+		assertFalse(cutoff.getValue().isBefore(before), "startup must not apply the age guard");
+	}
+
+	/** 定时任务：只处理 PENDING 超过 pending-recovery-age 的，并跳过本进程里已在排队的（原来会每 5 分钟把排队中的全部重提一遍）。 */
+	@Test
+	void scheduledRecovery_appliesAgeGuardAndSkipsQueuedKnowledge() {
+		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(ModelConfigDTO.builder().build());
+		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of());
+		when(agentKnowledgeMapper.selectPendingAndRecalled(any()))
+			.thenReturn(List.of(knowledge(1, 1, 1), knowledge(2, 1, 1)));
+		when(embeddingQueue.isQueued(1)).thenReturn(true);
+		LocalDateTime upperBound = LocalDateTime.now().minusMinutes(10).plusSeconds(5);
+
+		initialization.recoverPendingEmbeddings();
+
+		ArgumentCaptor<LocalDateTime> cutoff = ArgumentCaptor.forClass(LocalDateTime.class);
+		verify(agentKnowledgeMapper).selectPendingAndRecalled(cutoff.capture());
+		assertTrue(cutoff.getValue().isBefore(upperBound), "only PENDING older than 10 minutes");
+		verify(agentKnowledgeService, never()).retryEmbedding(1);
+		verify(agentKnowledgeService).retryEmbedding(2);
+	}
+
+	@Test
+	void scheduledRecovery_skipsRecentPendingBusinessKnowledge() {
+		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(ModelConfigDTO.builder().build());
+		BusinessKnowledge fresh = business(1L, 1L, 1, 0);
+		fresh.setEmbeddingStatus(EmbeddingStatus.PENDING);
+		fresh.setUpdatedTime(LocalDateTime.now());
+		BusinessKnowledge stale = business(2L, 1L, 1, 0);
+		stale.setEmbeddingStatus(EmbeddingStatus.PENDING);
+		stale.setUpdatedTime(LocalDateTime.now().minusHours(1));
+		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of(fresh, stale));
+		when(agentKnowledgeMapper.selectPendingAndRecalled(any())).thenReturn(List.of());
+
+		initialization.recoverPendingEmbeddings();
+
+		verify(businessKnowledgeService, never()).retryEmbedding(1L);
+		verify(businessKnowledgeService).retryEmbedding(2L);
 	}
 
 	@Test

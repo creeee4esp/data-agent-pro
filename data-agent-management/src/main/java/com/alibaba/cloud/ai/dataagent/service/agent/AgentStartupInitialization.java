@@ -22,10 +22,12 @@ import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.ModelConfigDataService;
 import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeService;
+import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -65,6 +67,10 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 
 	private final ExecutorService executorService;
 
+	private final KnowledgeEmbeddingQueue embeddingQueue;
+
+	private final DataAgentProperties properties;
+
 	@Override
 	public void run(ApplicationArguments args) {
 		log.info("Starting automatic initialization of published agents...");
@@ -74,7 +80,8 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 			CompletableFuture.runAsync(() -> {
 				initializePublishedAgents();
 				syncRecallFlags();
-				recoverPendingEmbeddings();
+				// 刚启动时本进程还没有任何排队中的任务，所有 PENDING 都是丢失的事件，不加时间条件
+				recoverEmbeddings(LocalDateTime.now());
 			}, executorService).exceptionally(throwable -> {
 				log.error("Error during agent initialization: {}", throwable.getMessage());
 				return null;
@@ -146,10 +153,16 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 	/**
 	 * Recover events lost after transaction commit and jobs left in PROCESSING by a
 	 * process crash. The age guard prevents competing with healthy in-flight work.
+	 * <p>
+	 * PENDING 也要加时间条件，并跳过本进程里已在排队的知识：大批量导入时几百条正常排队的 PENDING 会被每 5 分钟重新提交一遍，造成重复向量化。
 	 */
 	@Scheduled(initialDelayString = "${spring.ai.alibaba.data-agent.embedding-recovery.initial-delay-ms:300000}",
 			fixedDelayString = "${spring.ai.alibaba.data-agent.embedding-recovery.fixed-delay-ms:300000}")
 	public void recoverPendingEmbeddings() {
+		recoverEmbeddings(LocalDateTime.now().minus(properties.getKnowledgeEmbedding().getPendingRecoveryAge()));
+	}
+
+	void recoverEmbeddings(LocalDateTime pendingBefore) {
 		if (!hasActiveEmbeddingModel()) {
 			log.warn("No active EMBEDDING model configured; pending knowledge will remain pending");
 			return;
@@ -161,8 +174,8 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 			log.warn("Recovered {} stale business and {} stale agent embedding jobs", recoveredBusinessJobs,
 					recoveredAgentJobs);
 		}
-		embedPendingBusinessKnowledge();
-		embedPendingAgentKnowledge();
+		embedPendingBusinessKnowledge(pendingBefore);
+		embedPendingAgentKnowledge(pendingBefore);
 	}
 
 	private boolean hasActiveEmbeddingModel() {
@@ -289,12 +302,13 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 	 * records (is_recall=1, is_deleted=0, embedding_status=PENDING) and triggers
 	 * embedding for each one.
 	 */
-	private void embedPendingBusinessKnowledge() {
+	private void embedPendingBusinessKnowledge(LocalDateTime pendingBefore) {
 		try {
 			var allKnowledge = businessKnowledgeMapper.selectAll();
 			var pendingKnowledge = allKnowledge.stream()
 				.filter(k -> k.getEmbeddingStatus() == EmbeddingStatus.PENDING)
 				.filter(k -> k.getIsRecall() != null && k.getIsRecall() == 1)
+				.filter(k -> k.getUpdatedTime() == null || k.getUpdatedTime().isBefore(pendingBefore))
 				.toList();
 
 			if (pendingKnowledge.isEmpty()) {
@@ -334,9 +348,12 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 	 * by publishing events. The actual embedding happens in the background via
 	 * {@code AgentKnowledgeEventListener}.
 	 */
-	private void embedPendingAgentKnowledge() {
+	private void embedPendingAgentKnowledge(LocalDateTime pendingBefore) {
 		try {
-			var pendingKnowledge = agentKnowledgeMapper.selectPendingAndRecalled();
+			var pendingKnowledge = agentKnowledgeMapper.selectPendingAndRecalled(pendingBefore)
+				.stream()
+				.filter(k -> !embeddingQueue.isQueued(k.getId()))
+				.toList();
 
 			if (pendingKnowledge.isEmpty()) {
 				log.info("No pending agent knowledge to embed");

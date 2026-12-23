@@ -77,6 +77,23 @@ public class DataAgentProperties {
 	 */
 	private RunControl runControl = new RunControl();
 
+	/**
+	 * 智能体知识向量化，前缀 spring.ai.alibaba.data-agent.knowledge-embedding
+	 */
+	private KnowledgeEmbedding knowledgeEmbedding = new KnowledgeEmbedding();
+
+	@Getter
+	@Setter
+	public static class KnowledgeEmbedding {
+
+		/** 同时向量化几条知识。 */
+		private int concurrency = 4;
+
+		/** 定时恢复任务只重新提交 PENDING 超过这么久的知识，避免和正常排队中的任务重复（启动时不受限制）。 */
+		private Duration pendingRecoveryAge = Duration.ofMinutes(10);
+
+	}
+
 	@Getter
 	@Setter
 	public static class RunControl {

@@ -19,6 +19,7 @@ import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeResourceManager;
+import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
@@ -37,14 +38,21 @@ public class AgentKnowledgeEventListener {
 
 	private final AgentKnowledgeResourceManager agentKnowledgeResourceManager;
 
+	private final KnowledgeEmbeddingQueue embeddingQueue;
+
 	/**
 	 * phase = TransactionPhase.AFTER_COMMIT 核心作用：只有当 Service 层的主事务提交成功后，才会执行这个方法。
+	 * <p>
+	 * 这里只把任务放进 {@link KnowledgeEmbeddingQueue}（专用线程池，同一条知识不会重复排队），不在调用方线程上做向量化。
 	 */
-	@Async("dbOperationExecutor")
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 	public void handleEmbeddingEvent(AgentKnowledgeEmbeddingEvent event) {
-		log.info("Received AgentKnowledgeEmbeddingEvent. agentKnowledgeId: {}", event.getKnowledgeId());
 		Integer id = event.getKnowledgeId();
+		embeddingQueue.submit(id, () -> embed(id));
+	}
+
+	void embed(Integer id) {
+		log.info("Received AgentKnowledgeEmbeddingEvent. agentKnowledgeId: {}", id);
 
 		// 1. 查询数据
 		AgentKnowledge knowledge = agentKnowledgeMapper.selectById(id);
@@ -71,7 +79,7 @@ public class AgentKnowledgeEventListener {
 			// 5. 失败处理
 			updateStatus(knowledge, EmbeddingStatus.FAILED, e.getMessage());
 		}
-		log.info("Finished processing AgentKnowledgeEmbeddingEvent. agentKnowledgeId: {}", event.getKnowledgeId());
+		log.info("Finished processing AgentKnowledgeEmbeddingEvent. agentKnowledgeId: {}", id);
 
 	}
 

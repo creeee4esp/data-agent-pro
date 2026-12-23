@@ -18,7 +18,10 @@ package com.alibaba.cloud.ai.dataagent.event;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeResourceManager;
+import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,9 +43,23 @@ class AgentKnowledgeEventListenerTest {
 	@Mock
 	private AgentKnowledgeResourceManager agentKnowledgeResourceManager;
 
+	/** 直接在当前线程执行，保持原有用例的同步断言 */
+	private final KnowledgeEmbeddingQueue embeddingQueue = new KnowledgeEmbeddingQueue(new DataAgentProperties()) {
+		@Override
+		public boolean submit(Integer knowledgeId, Runnable task) {
+			task.run();
+			return true;
+		}
+	};
+
 	@BeforeEach
 	void setUp() {
-		listener = new AgentKnowledgeEventListener(agentKnowledgeMapper, agentKnowledgeResourceManager);
+		listener = new AgentKnowledgeEventListener(agentKnowledgeMapper, agentKnowledgeResourceManager, embeddingQueue);
+	}
+
+	@AfterEach
+	void tearDown() {
+		embeddingQueue.destroy();
 	}
 
 	@Test
