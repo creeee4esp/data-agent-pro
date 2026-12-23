@@ -576,8 +576,6 @@ SSE 应收到 `event:complete`，并且 `docker ps -a --filter name=dataagent-sa
 
 ## 🤝 贡献指南
 
-详细的贡献指南请参考 [CONTRIBUTING-zh.md](../CONTRIBUTING-zh.md)。
-
 ### 贡献类型
 
 - 🐛 报告 Bug

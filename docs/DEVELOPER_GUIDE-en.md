@@ -525,8 +525,6 @@ installation and Python execution output, a final report, and SSE `event:complet
 
 ## Contribution Guide
 
-For detailed contribution guidelines, see [CONTRIBUTING-en.md](../CONTRIBUTING-en.md).
-
 ### Contribution Types
 
 - Report Bugs
