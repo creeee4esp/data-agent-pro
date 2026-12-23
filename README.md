@@ -1,5 +1,4 @@
 <div align="center">
-  <p>中文 | <a href="./README-en.md">English</a></p>
   <h1>DataAgent ProMax</h1>
   <p>
     <strong>基于 <a href="https://github.com/spring-ai-alibaba/DataAgent">Spring AI Alibaba DataAgent</a> 二次开发的企业级 NL2SQL 智能分析 Agent</strong>
@@ -213,7 +212,6 @@ tools/reranker/.venv/Scripts/python tools/reranker/server.py \
 | :--- | :--- |
 | [快速开始](docs/QUICK_START.md) | 环境要求、数据库导入、基础配置 |
 | [架构设计](docs/ARCHITECTURE.md) | 分层架构与工作流设计 |
-| [开发者指南](docs/DEVELOPER_GUIDE.md) | 开发环境、配置手册、扩展开发 |
 | [高级功能](docs/ADVANCED_FEATURES.md) | API Key、MCP、混合检索、Python 沙盒 |
 | [知识配置最佳实践](docs/KNOWLEDGE_USAGE.md) | 语义模型、业务知识与智能体知识 |
 | [导入本地测试数据](docs/AGENT_SEED_TEST_DATA.md) | 给 AI 助手的操作指南：生成三档测试库、导入向量和知识（可复用向量缓存） |
