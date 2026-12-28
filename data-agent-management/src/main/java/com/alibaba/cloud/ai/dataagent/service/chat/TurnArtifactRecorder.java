@@ -93,6 +93,7 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 				case TABLE_RELATION_NODE -> recordSchema(turnId, state);
 				case PLANNER_NODE -> recordPlan(turnId, state);
 				case SQL_EXECUTE_NODE -> recordSqlStep(turnId, threadId(config), state);
+				case SQL_GENERATE_NODE -> recordSchemaFallback(turnId, state);
 				case INTENT_RECOGNITION_NODE, FEASIBILITY_ASSESSMENT_NODE -> recordAnswer(turnId, state);
 				default -> {
 				}
@@ -153,6 +154,14 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 			recordSchema(turnId, state);
 		}
 		recordRoute(turnId, decision);
+	}
+
+	/** SQL 生成发现沿用的表不够、改走完整流程：更新 ROUTE（spec 6.6） */
+	private void recordSchemaFallback(String turnId, Map<String, Object> state) {
+		Object decisionRaw = state.get(FOLLOW_UP_DECISION);
+		if (SCHEMA_INSUFFICIENT_MARKER.equals(state.get(SQL_GENERATE_OUTPUT)) && decisionRaw != null) {
+			recordRoute(turnId, LENIENT.convertValue(decisionRaw, FollowUpDecision.class));
+		}
 	}
 
 	private void recordRoute(String turnId, FollowUpDecision decision) {

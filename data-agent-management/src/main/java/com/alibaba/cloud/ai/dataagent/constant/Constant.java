@@ -183,6 +183,9 @@ public final class Constant {
 	 */
 	public static final String FOLLOW_UP_BASE = "FOLLOW_UP_BASE";
 
+	/** 复用的轮次里，SQL 生成节点发现沿用的表不够：SQL_GENERATE_OUTPUT 写这个标记，分发器据此回到表召回（spec 6.6） */
+	public static final String SCHEMA_INSUFFICIENT_MARKER = "__SCHEMA_INSUFFICIENT__";
+
 	/** 复用上一轮选表的节点，不调模型 */
 	public static final String TURN_REUSE_NODE = "TURN_REUSE_NODE";
 

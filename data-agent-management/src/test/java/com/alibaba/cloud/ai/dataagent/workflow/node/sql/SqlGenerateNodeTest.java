@@ -419,4 +419,81 @@ class SqlGenerateNodeTest {
 		assertEquals(StateGraph.END, execution.finalResult().get(SQL_GENERATE_OUTPUT));
 	}
 
+	// ── 追问复用的兜底（spec 6.6） ──────────────────────────────────────────
+
+	private OverAllState followUpState(int count) {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(FOLLOW_UP_BASE, new ReplaceStrategy());
+		state.registerKeyAndStrategy(FOLLOW_UP_DECISION, new ReplaceStrategy());
+		setupBasicState(state);
+		com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision decision = new com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision();
+		decision.setRule("R-REFINE");
+		decision.setExecuted("REUSE");
+		state.updateState(
+				Map.of(FOLLOW_UP_BASE, "本轮是在第 1 轮基础上的修改。", FOLLOW_UP_DECISION, decision, SQL_GENERATE_COUNT, count));
+		return state;
+	}
+
+	private static void assertFallback(Map<String, Object> result, String missing) {
+		assertEquals(SCHEMA_INSUFFICIENT_MARKER, result.get(SQL_GENERATE_OUTPUT));
+		assertEquals(missing, result.get(SQL_GENERATE_SCHEMA_MISSING_ADVICE));
+		assertEquals("", result.get(FOLLOW_UP_BASE));
+		assertEquals(0, result.get(SQL_GENERATE_COUNT));
+		assertEquals(1, result.get(PLAN_CURRENT_STEP));
+		com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision decision = (com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision) result
+			.get(FOLLOW_UP_DECISION);
+		assertEquals("FULL", decision.getExecuted());
+		assertEquals("复用的表不够：" + missing, decision.getFallback());
+	}
+
+	@Test
+	void reusedTurn_promptAllowsSchemaInsufficient() throws Exception {
+		when(properties.getMaxSqlRetryCount()).thenReturn(10);
+		stubGeneratedSql("SELECT 1");
+
+		execute(sqlGenerateNode.apply(followUpState(0)), SQL_GENERATE_OUTPUT);
+
+		ArgumentCaptor<SqlGenerationDTO> request = ArgumentCaptor.forClass(SqlGenerationDTO.class);
+		verify(nl2SqlService).generateSql(request.capture());
+		assertTrue(request.getValue().getFollowUpBase().startsWith("本轮是在第 1 轮基础上的修改。"));
+		assertTrue(request.getValue().getFollowUpBase().endsWith("SCHEMA_INSUFFICIENT: <缺少什么数据>"));
+	}
+
+	@Test
+	void reusedTurn_schemaInsufficient_fallsBackToSchemaRecall() throws Exception {
+		when(properties.getMaxSqlRetryCount()).thenReturn(10);
+		stubGeneratedSql("SCHEMA_INSUFFICIENT: 缺少退款金额");
+
+		NodeExecution execution = execute(sqlGenerateNode.apply(followUpState(0)), SQL_GENERATE_OUTPUT);
+
+		assertFallback(execution.finalResult(), "缺少退款金额");
+		assertTrue(execution.streamedText().contains("沿用的表不够，改为完整分析。"));
+	}
+
+	@Test
+	void reusedTurn_retriesExhausted_fallsBackInsteadOfEnding() throws Exception {
+		when(properties.getMaxSqlRetryCount()).thenReturn(3);
+
+		NodeExecution execution = execute(sqlGenerateNode.apply(followUpState(3)), SQL_GENERATE_OUTPUT);
+
+		assertFallback(execution.finalResult(), "SQL 生成次数用完，沿用的表可能不够");
+		verify(nl2SqlService, never()).generateSql(any());
+	}
+
+	@Test
+	void withoutFollowUpBase_schemaInsufficientIsNotSpecial() throws Exception {
+		// 已经兜底过一次（FOLLOW_UP_BASE 已清空），或者本来就不是复用的轮次
+		OverAllState state = createTestState();
+		setupBasicState(state);
+		when(properties.getMaxSqlRetryCount()).thenReturn(10);
+		stubGeneratedSql("SCHEMA_INSUFFICIENT: 缺少退款金额");
+
+		NodeExecution execution = execute(sqlGenerateNode.apply(state), SQL_GENERATE_OUTPUT);
+
+		assertEquals("SCHEMA_INSUFFICIENT: 缺少退款金额", execution.finalResult().get(SQL_GENERATE_OUTPUT));
+		ArgumentCaptor<SqlGenerationDTO> request = ArgumentCaptor.forClass(SqlGenerationDTO.class);
+		verify(nl2SqlService).generateSql(request.capture());
+		assertEquals("", request.getValue().getFollowUpBase());
+	}
+
 }

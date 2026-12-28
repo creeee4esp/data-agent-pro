@@ -342,6 +342,22 @@ class TurnArtifactRecorderTest {
 	}
 
 	@Test
+	void sqlGenerateFallback_updatesTheRoute_normalSqlDoesNot() {
+		FollowUpDecision decision = new FollowUpDecision();
+		decision.setType("REFINE");
+		decision.setExecuted("FULL");
+		decision.setFallback("复用的表不够：缺少退款金额");
+
+		recorder.after(SQL_GENERATE_NODE, state(SQL_GENERATE_OUTPUT, "SELECT 1", FOLLOW_UP_DECISION, decision), CONFIG,
+				0L);
+		verifyNoInteractions(artifactService);
+
+		recorder.after(SQL_GENERATE_NODE,
+				state(SQL_GENERATE_OUTPUT, SCHEMA_INSUFFICIENT_MARKER, FOLLOW_UP_DECISION, decision), CONFIG, 0L);
+		assertEquals("复用的表不够：缺少退款金额", saved(ArtifactKind.ROUTE, 0).get("fallback"));
+	}
+
+	@Test
 	void queryEnhanceWithoutFrame_stillRecordsResolvedQuery() throws Exception {
 		QueryEnhanceOutputDTO output = MAPPER.readValue("{\"canonical_query\":\"q\",\"expanded_queries\":[\"a\"]}",
 				QueryEnhanceOutputDTO.class);

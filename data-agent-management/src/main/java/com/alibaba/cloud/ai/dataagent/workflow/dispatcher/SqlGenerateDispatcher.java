@@ -57,6 +57,10 @@ public class SqlGenerateDispatcher implements EdgeAction {
 			log.info("检测到流程结束标志: {}", END);
 			return END;
 		}
+		else if (SCHEMA_INSUFFICIENT_MARKER.equals(sqlGenerateOutput)) {
+			log.info("沿用的表不够，回到表召回走完整流程: {}", SCHEMA_RECALL_NODE);
+			return SCHEMA_RECALL_NODE;
+		}
 		else {
 			log.info("SQL生成成功，进入语义一致性检查节点: {}", SQL_GUARD_NODE);
 			return SQL_GUARD_NODE;

@@ -78,6 +78,14 @@ class SqlGenerateDispatcherTest {
 	}
 
 	@Test
+	void apply_schemaInsufficientMarker_routesToSchemaRecall() {
+		OverAllState state = new OverAllState();
+		state.updateState(Map.of(SQL_GENERATE_OUTPUT, SCHEMA_INSUFFICIENT_MARKER));
+
+		assertEquals(SCHEMA_RECALL_NODE, dispatcher.apply(state));
+	}
+
+	@Test
 	void apply_emptySqlOutput_missingCount_defaultsToMax_routesToEnd() {
 		when(properties.getMaxSqlRetryCount()).thenReturn(10);
 		OverAllState state = new OverAllState();

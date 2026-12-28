@@ -25,6 +25,7 @@ import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SqlRetryDto;
 import com.alibaba.cloud.ai.dataagent.dto.prompt.SqlGenerationDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
 import com.alibaba.cloud.ai.dataagent.service.nl2sql.Nl2SqlService;
 import com.alibaba.cloud.ai.graph.GraphResponse;
 import com.alibaba.cloud.ai.graph.OverAllState;
@@ -61,6 +62,9 @@ public class SqlGenerateNode implements NodeAction {
 
 	private static final int PREVIOUS_RESULTS_MAX_CHARS = 8_000;
 
+	/** 复用的表不够时，模型代替 SQL 输出的前缀 */
+	static final String SCHEMA_INSUFFICIENT_PREFIX = "SCHEMA_INSUFFICIENT";
+
 	private final Nl2SqlService nl2SqlService;
 
 	private final DataAgentProperties properties;
@@ -69,12 +73,21 @@ public class SqlGenerateNode implements NodeAction {
 	public Map<String, Object> apply(OverAllState state) throws Exception {
 		// 判断是否达到最大尝试次数
 		int count = state.value(SQL_GENERATE_COUNT, 0);
+		String followUpBase = StateUtil.getStringValue(state, FOLLOW_UP_BASE, "");
 		if (count >= properties.getMaxSqlRetryCount()) {
 			ExecutionStep executionStep = PlanProcessUtil.getCurrentExecutionStep(state);
 			String sqlGenerateOutput = String.format("步骤[%d]中，SQL次数生成超限，最大尝试次数：%d，已尝试次数:%d，该步骤内容: \n %s",
 					executionStep.getStep(), properties.getMaxSqlRetryCount(), count,
 					executionStep.getToolParameters().getInstruction());
 			log.error("SQL generation failed, reason: {}", sqlGenerateOutput);
+			if (StringUtils.isNotBlank(followUpBase)) {
+				// 复用的轮次：可能是沿用的表不够，改走一次完整流程，而不是结束（spec 6.6）
+				Map<String, Object> fallback = schemaFallback(state, "SQL 生成次数用完，沿用的表可能不够");
+				Flux<ChatResponse> preFlux = Flux.just(ChatResponseUtil.createResponse(sqlGenerateOutput),
+						ChatResponseUtil.createResponse("\n沿用的表可能不够，改为完整分析。"));
+				return Map.of(SQL_GENERATE_OUTPUT, FluxUtil.createStreamingGeneratorWithMessages(this.getClass(), state,
+						"正在进行重试评估...", "重试评估完成！", retryOutput -> fallback, preFlux));
+			}
 			Flux<ChatResponse> preFlux = Flux.just(ChatResponseUtil.createResponse(sqlGenerateOutput));
 			Flux<GraphResponse<StreamingOutput>> generator = FluxUtil.createStreamingGeneratorWithMessages(
 					this.getClass(), state, "正在进行重试评估...", "重试评估完成！",
@@ -123,8 +136,9 @@ public class SqlGenerateNode implements NodeAction {
 			.concatWith(sqlFlux.doOnNext(sqlCollector::append).map(ChatResponseUtil::createPureResponse))
 			.concatWith(Flux.defer(() -> {
 				String generatedSql = nl2SqlService.sqlTrim(sqlCollector.toString());
-				String completionMessage = isUnchangedExecutionRetry(retryDto, failedSql, generatedSql)
-						? "SQL 修复结果与失败 SQL 相同，已停止重试，避免重复执行。" : "SQL生成完成，准备执行";
+				String completionMessage = schemaMissing(followUpBase, generatedSql) != null ? "沿用的表不够，改为完整分析。"
+						: isUnchangedExecutionRetry(retryDto, failedSql, generatedSql)
+								? "SQL 修复结果与失败 SQL 相同，已停止重试，避免重复执行。" : "SQL生成完成，准备执行";
 				return Flux.just(ChatResponseUtil.createPureResponse(TextType.SQL.getEndSign()),
 						ChatResponseUtil.createResponse(completionMessage));
 			}));
@@ -132,6 +146,11 @@ public class SqlGenerateNode implements NodeAction {
 		Flux<GraphResponse<StreamingOutput>> generator = FluxUtil.createStreamingGeneratorWithMessages(this.getClass(),
 				state, v -> {
 					String sql = nl2SqlService.sqlTrim(sqlCollector.toString());
+					String missing = schemaMissing(followUpBase, sql);
+					if (missing != null) {
+						log.info("Reused schema is insufficient ({}), falling back to the full flow", missing);
+						return schemaFallback(state, missing);
+					}
 					if (isUnchangedExecutionRetry(retryDto, failedSql, sql)) {
 						log.warn("Regenerated SQL is unchanged after execution failure; stopping retry loop");
 						result.put(SQL_GENERATE_OUTPUT, StateGraph.END);
@@ -143,6 +162,54 @@ public class SqlGenerateNode implements NodeAction {
 				}, displayFlux);
 
 		return Map.of(SQL_GENERATE_OUTPUT, generator);
+	}
+
+	/** 复用时允许模型说表不够（spec 6.6）；不复用时为空 */
+	static String sqlFollowUpBase(String followUpBase) {
+		if (StringUtils.isBlank(followUpBase)) {
+			return "";
+		}
+		return followUpBase.strip() + "\n本轮沿用的是之前轮次的表。如果 Schema 中缺少完成当前步骤所需的表或列，不要猜测，也不要输出 SQL，只输出一行：\n"
+				+ SCHEMA_INSUFFICIENT_PREFIX + ": <缺少什么数据>";
+	}
+
+	/**
+	 * 复用的轮次里，模型说表不够时返回缺少什么；否则返回 null。没有 FOLLOW_UP_BASE 时不认这个输出（每轮最多兜底一次）
+	 */
+	static String schemaMissing(String followUpBase, String output) {
+		if (StringUtils.isBlank(followUpBase) || output == null) {
+			return null;
+		}
+		String text = output.strip();
+		if (!text.startsWith(SCHEMA_INSUFFICIENT_PREFIX)) {
+			return null;
+		}
+		String reason = StringUtils.stripStart(text.substring(SCHEMA_INSUFFICIENT_PREFIX.length()), ":： ").strip();
+		return StringUtils.defaultIfBlank(reason, "复用的表缺少所需的数据");
+	}
+
+	/**
+	 * 兜底（spec 6.6）：回到表召回走完整流程。清空 FOLLOW_UP_BASE（所以每轮最多一次）、重置生成次数和计划进度，把缺少什么交给选表节点，并更新路线
+	 */
+	private Map<String, Object> schemaFallback(OverAllState state, String missing) {
+		FollowUpDecision decision = StateUtil.getObjectValue(state, FOLLOW_UP_DECISION, FollowUpDecision.class,
+				(FollowUpDecision) null);
+		if (decision == null) {
+			decision = new FollowUpDecision();
+		}
+		decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
+		decision.setFallback("复用的表不够：" + missing);
+		Map<String, Object> result = new HashMap<>();
+		result.put(SQL_GENERATE_OUTPUT, SCHEMA_INSUFFICIENT_MARKER);
+		result.put(SQL_GENERATE_SCHEMA_MISSING_ADVICE, missing);
+		result.put(SQL_GENERATE_COUNT, 0);
+		result.put(SQL_REGENERATE_REASON, SqlRetryDto.empty());
+		result.put(FOLLOW_UP_BASE, "");
+		result.put(FOLLOW_UP_DECISION, decision);
+		// 完整流程会重新规划，从第 1 步开始
+		result.put(PLAN_CURRENT_STEP, 1);
+		result.put(SQL_EXECUTE_NODE_OUTPUT, new HashMap<String, String>());
+		return result;
 	}
 
 	private boolean isUnchangedExecutionRetry(SqlRetryDto retryDto, String failedSql, String generatedSql) {
@@ -176,7 +243,7 @@ public class SqlGenerateNode implements NodeAction {
 			.executionDescription(executionDescription)
 			.dialect(dialect)
 			.userSteering(StateUtil.getSteeringTexts(state))
-			.followUpBase(StateUtil.getStringValue(state, FOLLOW_UP_BASE, ""))
+			.followUpBase(sqlFollowUpBase(StateUtil.getStringValue(state, FOLLOW_UP_BASE, "")))
 			.build();
 
 		return nl2SqlService.generateSql(sqlGenerationDTO);

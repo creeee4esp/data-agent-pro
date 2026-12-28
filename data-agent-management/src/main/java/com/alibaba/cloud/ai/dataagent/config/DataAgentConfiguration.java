@@ -300,7 +300,9 @@ public class DataAgentConfiguration implements DisposableBean {
 			.addEdge(REPORT_GENERATOR_NODE, END)
 			// sql generate and sql execute node
 			.addConditionalEdges(SQL_GENERATE_NODE, nodeBeanUtil.getEdgeBeanAsync(SqlGenerateDispatcher.class),
-					Map.of(SQL_GENERATE_NODE, SQL_GENERATE_NODE, END, END, SQL_GUARD_NODE, SQL_GUARD_NODE))
+					Map.of(SQL_GENERATE_NODE, SQL_GENERATE_NODE, END, END, SQL_GUARD_NODE, SQL_GUARD_NODE,
+							// 追问复用的表不够：兜底走完整流程（spec 6.6）
+							SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))
 			.addConditionalEdges(SQL_GUARD_NODE, edge_async(new SqlGuardDispatcher()),
 					Map.of(SQL_GENERATE_NODE, SQL_GENERATE_NODE, SEMANTIC_CONSISTENCY_NODE, SEMANTIC_CONSISTENCY_NODE))
 			.addConditionalEdges(SEMANTIC_CONSISTENCY_NODE, edge_async(new SemanticConsistenceDispatcher()),
