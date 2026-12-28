@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.langfuse;
 
+import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.alibaba.cloud.ai.graph.GraphLifecycleListener;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import io.opentelemetry.api.common.AttributeKey;
@@ -31,8 +32,14 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_DECISION;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.TURN_REUSE_NODE;
 
 /**
  * @author suke
@@ -130,6 +137,7 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 	@Override
 	public void after(String nodeId, Map<String, Object> state, RunnableConfig config, Long curTime) {
 		String threadId = threadId(config);
+		markFollowUpRoute(nodeId, state, threadId);
 		ActiveNode active = popActiveNode(threadId, nodeId);
 		if (active == null) {
 			return;
@@ -155,6 +163,35 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 		finally {
 			active.span().end();
 		}
+	}
+
+	/** 写入或改写追问路线的节点（spec 6.4～6.6） */
+	private static final Set<String> FOLLOW_UP_NODES = Set.of(QUERY_ENHANCE_NODE, TURN_REUSE_NODE, SQL_GENERATE_NODE);
+
+	/** 这些节点执行完时，把当前的追问路线记到 trace 上，供 Langfuse 按 tag 筛选 */
+	private void markFollowUpRoute(String nodeId, Map<String, Object> state, String threadId) {
+		if (threadId == null || !FOLLOW_UP_NODES.contains(nodeId) || state == null) {
+			return;
+		}
+		Object decision = state.get(FOLLOW_UP_DECISION);
+		if (decision == null) {
+			return;
+		}
+		try {
+			Map<?, ?> route = decision instanceof Map<?, ?> map ? map
+					: JsonUtil.getObjectMapper().convertValue(decision, Map.class);
+			Object basedOnTurn = route.get("basedOnTurn");
+			langfuseService.markFollowUp(threadId, text(route.get("type")), text(route.get("rule")),
+					text(route.get("executed")), basedOnTurn instanceof Number number ? number.intValue() : null,
+					text(route.get("fallback")));
+		}
+		catch (Exception e) {
+			log.warn("Failed to read the follow-up route after node {}", nodeId, e);
+		}
+	}
+
+	private static String text(Object value) {
+		return value == null ? null : value.toString();
 	}
 
 	@Override

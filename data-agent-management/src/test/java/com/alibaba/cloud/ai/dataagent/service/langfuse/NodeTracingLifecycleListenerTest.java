@@ -735,6 +735,59 @@ class NodeTracingLifecycleListenerTest {
 		assertSame(io.opentelemetry.context.Context.current(), listener.nodeContext(null));
 	}
 
+	@Test
+	void followUpNodes_markTheRouteOnTheTrace_evenWhenRestoredAsMap() {
+		com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision decision = new com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision();
+		decision.setRule("R-REFINE");
+		decision.setType("REFINE");
+		decision.setBasedOnTurn(2);
+		decision.setExecuted("REUSE");
+
+		listener.after(QUERY_ENHANCE_NODE, Map.of(FOLLOW_UP_DECISION, decision), config, 1L);
+		listener.after(SQL_GENERATE_NODE,
+				Map.of(FOLLOW_UP_DECISION,
+						Map.of("rule", "R-REFINE", "type", "REFINE", "executed", "FULL", "fallback", "复用的表不够：缺退款")),
+				config, 2L);
+		// 其他节点、没有路线时不记
+		listener.after(PLANNER_NODE, Map.of(FOLLOW_UP_DECISION, decision), config, 3L);
+		listener.after(TURN_REUSE_NODE, Map.of(), config, 4L);
+
+		org.mockito.Mockito.verify(langfuseService).markFollowUp(THREAD_ID, "REFINE", "R-REFINE", "REUSE", 2, null);
+		org.mockito.Mockito.verify(langfuseService)
+			.markFollowUp(THREAD_ID, "REFINE", "R-REFINE", "FULL", null, "复用的表不够：缺退款");
+		org.mockito.Mockito.verify(langfuseService, org.mockito.Mockito.times(2))
+			.markFollowUp(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+					org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+					org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void markFollowUp_putsTagsAndMetadataOnTheTrace_lastCallWins() {
+		com.alibaba.cloud.ai.dataagent.config.OpenTelemetryConfig otel = new com.alibaba.cloud.ai.dataagent.config.OpenTelemetryConfig();
+		otel.setEnabled(true);
+		LangfuseService real = new LangfuseService(tracer, otel);
+		com.alibaba.cloud.ai.dataagent.dto.GraphRequest request = new com.alibaba.cloud.ai.dataagent.dto.GraphRequest();
+		request.setThreadId("follow-up-thread");
+		Span root = real.startLLMSpan("graph-follow-up", request);
+
+		real.markFollowUp("follow-up-thread", "REFINE", "R-REFINE", "REUSE", 2, null);
+		real.markFollowUp("follow-up-thread", "REFINE", "R-REFINE", "FULL", 2, "复用的表不够：缺退款");
+		real.endSpanSuccess(root, "follow-up-thread", "done");
+
+		SpanData span = exporter.spans.stream()
+			.filter(s -> s.getName().equals("graph-follow-up"))
+			.findFirst()
+			.orElseThrow();
+		assertEquals(List.of("follow-up:REFINE", "route:FULL", "route:fallback"),
+				span.getAttributes().get(AttributeKey.stringArrayKey("langfuse.trace.tags")));
+		assertEquals("FULL",
+				span.getAttributes().get(AttributeKey.stringKey("langfuse.trace.metadata.follow_up_executed")));
+		assertEquals("2",
+				span.getAttributes().get(AttributeKey.stringKey("langfuse.trace.metadata.follow_up_based_on_turn")));
+		assertEquals("复用的表不够：缺退款",
+				span.getAttributes().get(AttributeKey.stringKey("langfuse.trace.metadata.follow_up_fallback")));
+	}
+
 	/** 把导出的 span 收进内存列表，避免为测试新增 opentelemetry-sdk-testing 依赖 */
 	private static final class RecordingExporter implements SpanExporter {
 

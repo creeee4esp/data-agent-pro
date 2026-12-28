@@ -26,6 +26,8 @@ import io.opentelemetry.context.Context;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -66,6 +68,9 @@ public class LangfuseService {
 		.stringKey("data_agent.rewind_from_thread");
 
 	private static final AttributeKey<String> ERROR_MESSAGE = AttributeKey.stringKey("error.message");
+
+	/** Langfuse 的 trace 级 tag，可以在 trace 列表里筛选 */
+	private static final AttributeKey<List<String>> TRACE_TAGS = AttributeKey.stringArrayKey("langfuse.trace.tags");
 
 	/** 每个 threadId 当前的根 span，供节点级子 span 作为父 span 挂载 */
 	private static final ConcurrentHashMap<String, Span> ROOT_SPANS = new ConcurrentHashMap<>();
@@ -165,6 +170,42 @@ public class LangfuseService {
 		catch (Exception e) {
 			log.warn("Failed to record resume attributes on span", e);
 		}
+	}
+
+	/**
+	 * 在 trace 上记下这一轮的追问路线，用于在 Langfuse 里按 tag 筛选、按 metadata 对比（spec 6.9）。根 span
+	 * 结束时才导出，所以路线在本轮中途变了（复用失败、兜底） 再调一次即可，以最后一次为准。
+	 * @param type NEW、REFINE、EXTEND、ABOUT_RESULT
+	 * @param executed REUSE 或 FULL
+	 */
+	public void markFollowUp(String threadId, String type, String rule, String executed, Integer basedOnTurn,
+			String fallback) {
+		Span span = getRootSpan(threadId);
+		if (!enabled || span == null || !span.isRecording()) {
+			return;
+		}
+		try {
+			List<String> tags = new ArrayList<>();
+			tags.add("follow-up:" + type);
+			tags.add("route:" + executed);
+			if (fallback != null) {
+				tags.add("route:fallback");
+			}
+			span.setAttribute(TRACE_TAGS, tags);
+			span.setAttribute(traceMetadata("follow_up_type"), String.valueOf(type));
+			span.setAttribute(traceMetadata("follow_up_rule"), String.valueOf(rule));
+			span.setAttribute(traceMetadata("follow_up_executed"), String.valueOf(executed));
+			span.setAttribute(traceMetadata("follow_up_based_on_turn"),
+					basedOnTurn == null ? "" : basedOnTurn.toString());
+			span.setAttribute(traceMetadata("follow_up_fallback"), fallback == null ? "" : fallback);
+		}
+		catch (Exception e) {
+			log.warn("Failed to record follow-up route on span", e);
+		}
+	}
+
+	private static AttributeKey<String> traceMetadata(String key) {
+		return AttributeKey.stringKey("langfuse.trace.metadata." + key);
 	}
 
 	/**
