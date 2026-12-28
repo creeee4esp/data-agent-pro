@@ -212,7 +212,7 @@ CREATE TABLE IF NOT EXISTS chat_message (
 CREATE TABLE IF NOT EXISTS chat_context_summary (
   conversation_id VARCHAR(64) NOT NULL COMMENT '会话ID',
   summary TEXT COMMENT '滚动摘要',
-  covered_turns INT NOT NULL DEFAULT 0 COMMENT '摘要已覆盖的轮数',
+  covered_until_turn_no INT NOT NULL DEFAULT 0 COMMENT '摘要覆盖到第几轮（chat_turn.turn_no，含）',
   version INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
   lease_token VARCHAR(36) DEFAULT NULL COMMENT '摘要任务标识',
   lease_until TIMESTAMP DEFAULT NULL COMMENT '租约到期时间',

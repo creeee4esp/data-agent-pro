@@ -38,6 +38,19 @@ public enum ArtifactKind {
 	RESULT,
 
 	/** 闲聊回复、无法回答的原因：{"text"} */
-	ANSWER
+	ANSWER,
+
+	/**
+	 * 这一轮的分析口径（问题改写节点输出）：{"resolvedQuery", "metrics", "dimensions", "filters",
+	 * "timeRange", "compareTo"}
+	 */
+	FRAME,
+
+	/**
+	 * 这一轮作为追问是怎么处理的：{"changes", "needsNewData", "aboutPreviousResult", "rule",
+	 * "executed", "reused", "skippedNodes", "userForced", "fallback"}。追问类型和依赖哪一轮记在
+	 * chat_turn 上，这里不重复
+	 */
+	ROUTE
 
 }

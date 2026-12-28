@@ -324,7 +324,6 @@ class GraphRewindFlowTest {
 			.map(com.alibaba.cloud.ai.graph.checkpoint.Checkpoint::getId)
 			.collect(Collectors.toSet());
 		assertTrue(java.util.Collections.disjoint(firstCheckpointIds, secondIds), "copies get new ids");
-		verify(multiTurn).resetPlannerOutput("conv");
 		pauseWhileSqlStreams(second);
 
 		// 第二次：在新 thread 上回到理解问题，候选里能看到干净的一条链
@@ -368,7 +367,6 @@ class GraphRewindFlowTest {
 		awaitTrue(() -> reportRuns.get() == 1, "the run to finish");
 		assertEquals(1, plannerRuns.get());
 		assertEquals(2, sqlRuns.get());
-		verify(multiTurn, never()).resetPlannerOutput(anyString());
 	}
 
 	@Test

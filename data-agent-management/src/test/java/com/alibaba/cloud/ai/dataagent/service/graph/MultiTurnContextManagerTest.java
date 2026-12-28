@@ -16,283 +16,211 @@
 package com.alibaba.cloud.ai.dataagent.service.graph;
 
 import com.alibaba.cloud.ai.dataagent.entity.ChatContextSummary;
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurnArtifact;
+import com.alibaba.cloud.ai.dataagent.mapper.ChatTurnArtifactMapper;
+import com.alibaba.cloud.ai.dataagent.mapper.ChatTurnMapper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.ContextSummaryService;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
+import com.alibaba.cloud.ai.dataagent.service.graph.Context.TurnHistory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 
-import static org.junit.jupiter.api.Assertions.*;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/**
+ * {@link MultiTurnContextManager} 和 {@link TurnHistory}：多轮历史从已完成的轮次和产物生成（spec 5.4）。
+ */
 class MultiTurnContextManagerTest {
+
+	private static final String SESSION = "s1";
+
+	private final List<ChatTurn> turns = new ArrayList<>();
+
+	private final List<ChatTurnArtifact> artifacts = new ArrayList<>();
 
 	private DataAgentProperties properties;
 
-	private MultiTurnContextManager contextManager;
-
 	private ContextSummaryService summaryService;
+
+	private MultiTurnContextManager contextManager;
 
 	@BeforeEach
 	void setUp() {
 		properties = new DataAgentProperties();
-		contextManager = createContextManager(15);
-	}
-
-	private MultiTurnContextManager createContextManager(int maxRawTurns) {
-		properties.getContextSummary().setMaxRawTurns(maxRawTurns);
 		summaryService = mock(ContextSummaryService.class);
-		return new MultiTurnContextManager(properties, summaryService, new InMemoryChatMemoryRepository());
+		ChatTurnMapper turnMapper = mock(ChatTurnMapper.class);
+		ChatTurnArtifactMapper artifactMapper = mock(ChatTurnArtifactMapper.class);
+		when(turnMapper.selectCompletedAfter(eq(SESSION), anyInt())).thenAnswer(invocation -> {
+			int after = invocation.getArgument(1);
+			return turns.stream().filter(t -> t.getTurnNo() > after).toList();
+		});
+		when(artifactMapper.selectByTurnIds(anyList())).thenAnswer(invocation -> {
+			List<String> ids = invocation.getArgument(0);
+			return artifacts.stream().filter(a -> ids.contains(a.getTurnId())).toList();
+		});
+		contextManager = new MultiTurnContextManager(properties, summaryService,
+				new TurnHistory(turnMapper, artifactMapper, properties));
 	}
 
-	private void addTurns(MultiTurnContextManager mgr, int count) {
-		for (int i = 1; i <= count; i++) {
-			mgr.beginTurn("thread-1", "Q" + i);
-			mgr.appendPlannerChunk("thread-1", "P" + i);
-			mgr.finishTurn("thread-1");
-		}
+	private void turn(int turnNo, String question) {
+		turns.add(ChatTurn.builder()
+			.id("t" + turnNo)
+			.sessionId(SESSION)
+			.turnNo(turnNo)
+			.question(question)
+			.status("COMPLETED")
+			.build());
 	}
 
-	private static ChatContextSummary summary(String text, int coveredTurns) {
+	private void artifact(int turnNo, String kind, int step, String payload) {
+		artifacts.add(ChatTurnArtifact.builder()
+			.turnId("t" + turnNo)
+			.kind(kind)
+			.stepNo(step)
+			.payloadVersion(1)
+			.payload(payload)
+			.build());
+	}
+
+	/** 一轮完整的数据分析：计划、用表、一步 SQL 和结果 */
+	private void analysisTurn(int turnNo) {
+		turn(turnNo, "Q" + turnNo);
+		artifact(turnNo, "PLAN", 0, "{\"steps\":[{\"step\":1,\"instruction\":\"P" + turnNo + "\"}]}");
+		artifact(turnNo, "SCHEMA", 0, "{\"tables\":[{\"name\":\"trade_order\",\"columns\":[\"id\"]}]}");
+		artifact(turnNo, "SQL", 1, "{\"sql\":\"SELECT " + turnNo + "\"}");
+		artifact(turnNo, "RESULT", 1, "{\"columns\":[\"month\",\"sales\"],\"rowCount\":12}");
+	}
+
+	private static ChatContextSummary summary(String text, int coveredUntilTurnNo) {
 		ChatContextSummary summary = new ChatContextSummary();
-		summary.setConversationId("thread-1");
+		summary.setConversationId(SESSION);
 		summary.setSummary(text);
-		summary.setCoveredTurns(coveredTurns);
+		summary.setCoveredUntilTurnNo(coveredUntilTurnNo);
 		return summary;
 	}
 
 	@Test
-	void beginTurn_newThread_createsPending() {
-		contextManager.beginTurn("thread-1", "What is the total revenue?");
-		contextManager.appendPlannerChunk("thread-1", "Plan: query revenue");
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.contains("What is the total revenue?"));
-		assertTrue(context.contains("Plan: query revenue"));
+	void noCompletedTurns_returnsPlaceholder() {
+		assertEquals("(无)", contextManager.buildContext(SESSION));
+		assertEquals("(无)", contextManager.buildContext(" "));
 	}
 
 	@Test
-	void beginTurn_blankThread_doesNothing() {
-		contextManager.beginTurn("", "question");
-		contextManager.beginTurn(null, "question");
-		contextManager.beginTurn("thread-1", "");
-		contextManager.beginTurn("thread-1", null);
+	void formatsTheWholeTurn() {
+		analysisTurn(1);
+		artifact(1, "STEERING", 0, "{\"items\":[{\"seq\":1,\"text\":\"扣掉退款\"},{\"seq\":2,\"text\":\"按月\"}]}");
+		artifact(1, "FRAME", 0, "{\"resolvedQuery\":\"统计 2025 年各月销售额（扣除退款）\"}");
+		artifact(1, "RESULT", 2, "{\"columns\":[\"x\"],\"rowCount\":3}");
+		artifact(1, "SQL", 2, "{\"sql\":\"SELECT 2\"}");
 
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
+		assertEquals("""
+				第 1 轮问：Q1（运行中补充：扣掉退款；按月）
+				  口径：统计 2025 年各月销售额（扣除退款）
+				  计划：P1
+				  用表：trade_order
+				  第 1 步 SQL：SELECT 1
+				  第 1 步结果：12 行，列 month、sales
+				  第 2 步 SQL：SELECT 2
+				  第 2 步结果：3 行，列 x""", contextManager.buildContext(SESSION));
 	}
 
 	@Test
-	void finishTurn_completesAndStoresInHistory() {
-		contextManager.beginTurn("thread-1", "Query 1");
-		contextManager.appendPlannerChunk("thread-1", "Plan A");
-		contextManager.finishTurn("thread-1");
+	void chitChatTurn_hasQuestionAndReplyOnly() {
+		turn(1, "你好");
+		artifact(1, "ANSWER", 0, "{\"text\":\"你好，我可以帮你查询数据。\"}");
 
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.contains("Query 1"));
-		assertTrue(context.contains("Plan A"));
+		assertEquals("第 1 轮问：你好\n  回复：你好，我可以帮你查询数据。", contextManager.buildContext(SESSION));
 	}
 
 	@Test
-	void finishTurn_noPlannerOutput_skipsHistory() {
-		contextManager.beginTurn("thread-1", "Query 1");
-		contextManager.finishTurn("thread-1");
+	void onlyTheMostRecentTurnsCarrySql() {
+		for (int i = 1; i <= 5; i++) {
+			analysisTurn(i);
+		}
 
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
+		String context = contextManager.buildContext(SESSION);
+
+		assertFalse(context.contains("SELECT 1"));
+		assertFalse(context.contains("SELECT 2"));
+		assertTrue(context.contains("SELECT 3"));
+		assertTrue(context.contains("SELECT 5"));
+		// 没带 SQL 的轮次仍然有结果形状
+		assertTrue(context.contains("第 1 轮问：Q1\n  计划：P1\n  用表：trade_order\n  第 1 步结果：12 行"));
 	}
 
 	@Test
-	void discardPending_removesPendingTurn() {
-		contextManager.beginTurn("thread-1", "Query 1");
-		contextManager.appendPlannerChunk("thread-1", "Plan");
-		contextManager.discardPending("thread-1");
-		contextManager.finishTurn("thread-1");
+	void summaryCoversEarlierTurns_rawTextStartsAfterIt() {
+		for (int i = 1; i <= 5; i++) {
+			analysisTurn(i);
+		}
+		when(summaryService.find(SESSION)).thenReturn(summary("用户在看 2025 年销售额", 3));
 
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
+		String context = contextManager.buildContext(SESSION);
+
+		assertTrue(context.startsWith("历史摘要（第 1～3 轮）: 用户在看 2025 年销售额\n第 4 轮问：Q4"));
+		assertFalse(context.contains("第 3 轮问"));
 	}
 
 	@Test
-	void restartLastTurn_restartsFromLastTurn() {
-		contextManager.beginTurn("thread-1", "Query 1");
-		contextManager.appendPlannerChunk("thread-1", "Plan A");
-		contextManager.finishTurn("thread-1");
+	void turnsBeyondTheRawLimit_areOmittedWithANote() {
+		properties.getContextSummary().setMaxRawTurns(2);
+		for (int i = 1; i <= 4; i++) {
+			analysisTurn(i);
+		}
 
-		contextManager.restartLastTurn("thread-1");
-		contextManager.appendPlannerChunk("thread-1", "Plan B revised");
-		contextManager.finishTurn("thread-1");
+		String context = contextManager.buildContext(SESSION);
 
-		String context = contextManager.buildContext("thread-1");
-		assertFalse(context.contains("Plan A"));
-		assertTrue(context.contains("Plan B revised"));
+		assertTrue(context.startsWith("（第 1～2 轮尚未纳入摘要，已省略）\n第 3 轮问：Q3"));
+		assertTrue(context.contains("第 4 轮问：Q4"));
 	}
 
 	@Test
-	void restartLastTurn_noHistory_doesNothing() {
-		contextManager.restartLastTurn("thread-1");
+	void turnNumbersComeFromTheTurnTable() {
+		// 第 2 轮被取消，不在已完成轮次里；历史里的编号和页面上的轮次一致
+		analysisTurn(1);
+		analysisTurn(3);
 
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
+		String context = contextManager.buildContext(SESSION);
+
+		assertTrue(context.contains("第 1 轮问：Q1"));
+		assertTrue(context.contains("第 3 轮问：Q3"));
+		assertFalse(context.contains("第 2 轮"));
 	}
 
 	@Test
-	void buildContext_noHistory_returnsEmpty() {
-		String context = contextManager.buildContext("nonexistent-thread");
-		assertEquals("(无)", context);
+	void legacyTurn_showsItsPlanText() {
+		turn(1, "旧问题");
+		artifact(1, "PLAN", 0, "{\"legacyText\":\"旧计划\"}");
+
+		assertEquals("第 1 轮问：旧问题\n  计划：旧计划", contextManager.buildContext(SESSION));
 	}
 
 	@Test
-	void buildContext_withHistory_formatsCorrectly() {
-		contextManager.beginTurn("thread-1", "Question A");
-		contextManager.appendPlannerChunk("thread-1", "Plan A");
-		contextManager.finishTurn("thread-1");
+	void unreadableArtifact_isSkipped() {
+		turn(1, "Q1");
+		artifact(1, "PLAN", 0, "not json");
 
-		contextManager.beginTurn("thread-1", "Question B");
-		contextManager.appendPlannerChunk("thread-1", "Plan B");
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.contains("用户: Question A"));
-		assertTrue(context.contains("AI计划: Plan A"));
-		assertTrue(context.contains("用户: Question B"));
-		assertTrue(context.contains("AI计划: Plan B"));
+		assertEquals("第 1 轮问：Q1", contextManager.buildContext(SESSION));
 	}
 
 	@Test
-	void buildContext_noSummaryOverLimit_keepsRecentAndMarksOmitted() {
-		MultiTurnContextManager mgr = createContextManager(2);
-		addTurns(mgr, 3);
+	void finishTurn_schedulesSummary() {
+		contextManager.finishTurn(SESSION);
 
-		String context = mgr.buildContext("thread-1");
-		assertTrue(context.contains("（第 1～1 轮尚未纳入摘要，已省略）"));
-		assertFalse(context.contains("Q1"));
-		assertTrue(context.contains("Q2"));
-		assertTrue(context.contains("Q3"));
-	}
-
-	@Test
-	void buildContext_withSummary_usesSummaryAndTurnsAfterIt() {
-		addTurns(contextManager, 4);
-		when(summaryService.find("thread-1")).thenReturn(summary("用户关心华东区 GMV", 2));
-
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.startsWith("历史摘要（第 1～2 轮）: 用户关心华东区 GMV"));
-		assertFalse(context.contains("Q2"));
-		assertTrue(context.contains("用户: Q3"));
-		assertTrue(context.contains("用户: Q4"));
-		assertFalse(context.contains("已省略"));
-	}
-
-	@Test
-	void buildContext_summaryLagging_keepsSummaryAndRecentRaw() {
-		MultiTurnContextManager mgr = createContextManager(2);
-		addTurns(mgr, 6);
-		when(summaryService.find("thread-1")).thenReturn(summary("早期摘要", 1));
-
-		String context = mgr.buildContext("thread-1");
-		assertTrue(context.contains("历史摘要（第 1～1 轮）: 早期摘要"));
-		assertTrue(context.contains("（第 2～4 轮尚未纳入摘要，已省略）"));
-		assertFalse(context.contains("Q4"));
-		assertTrue(context.contains("Q5"));
-		assertTrue(context.contains("Q6"));
-	}
-
-	@Test
-	void finishTurn_keepsFullHistoryAndSchedulesSummary() {
-		addTurns(contextManager, 20);
-
-		verify(summaryService).scheduleIfNeeded("thread-1", 20);
-		assertTrue(contextManager.buildContext("thread-1").contains("用户: Q20"));
-	}
-
-	@Test
-	void multipleThreads_isolateContextCorrectly() {
-		contextManager.beginTurn("thread-A", "Question A");
-		contextManager.appendPlannerChunk("thread-A", "Plan for A");
-		contextManager.finishTurn("thread-A");
-
-		contextManager.beginTurn("thread-B", "Question B");
-		contextManager.appendPlannerChunk("thread-B", "Plan for B");
-		contextManager.finishTurn("thread-B");
-
-		String threadAContext = contextManager.buildContext("thread-A");
-		String threadBContext = contextManager.buildContext("thread-B");
-
-		assertTrue(threadAContext.contains("Question A"));
-		assertFalse(threadAContext.contains("Question B"));
-		assertTrue(threadBContext.contains("Question B"));
-		assertFalse(threadBContext.contains("Question A"));
-	}
-
-	@Test
-	void appendPlannerChunk_validThread_appendsToBuilder() {
-		contextManager.beginTurn("thread-1", "Q1");
-		contextManager.appendPlannerChunk("thread-1", "chunk1 ");
-		contextManager.appendPlannerChunk("thread-1", "chunk2 ");
-		contextManager.appendPlannerChunk("thread-1", "chunk3");
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.contains("chunk1 chunk2 chunk3"));
-	}
-
-	@Test
-	void addSteering_isRecordedWithTheQuestionWhenTurnFinishes() {
-		contextManager.beginTurn("thread-1", "Q1");
-		contextManager.addSteering("thread-1", "扣掉退款");
-		contextManager.addSteering("thread-1", "  ");
-		contextManager.appendPlannerChunk("thread-1", "Plan");
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertTrue(context.contains("Q1"), context);
-		assertTrue(context.contains("运行中补充：扣掉退款"), context);
-	}
-
-	@Test
-	void resetPlannerOutput_dropsPartialPlanButKeepsTurn() {
-		contextManager.beginTurn("thread-1", "Q1");
-		contextManager.appendPlannerChunk("thread-1", "half plan");
-		contextManager.resetPlannerOutput("thread-1");
-		contextManager.appendPlannerChunk("thread-1", "full plan");
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertFalse(context.contains("half plan"), context);
-		assertTrue(context.contains("full plan"), context);
-	}
-
-	@Test
-	void addSteeringAndReset_withoutPendingTurn_doNothing() {
-		contextManager.addSteering("thread-1", "x");
-		contextManager.resetPlannerOutput("thread-1");
-
-		assertEquals("(无)", contextManager.buildContext("thread-1"));
-	}
-
-	@Test
-	void appendPlannerChunk_noPending_ignores() {
-		contextManager.appendPlannerChunk("thread-1", "orphan chunk");
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
-	}
-
-	@Test
-	void appendPlannerChunk_blankInputs_ignores() {
-		contextManager.beginTurn("thread-1", "Q1");
-		contextManager.appendPlannerChunk("", "chunk");
-		contextManager.appendPlannerChunk("thread-1", "");
-		contextManager.appendPlannerChunk(null, "chunk");
-		contextManager.appendPlannerChunk("thread-1", null);
-		contextManager.finishTurn("thread-1");
-
-		String context = contextManager.buildContext("thread-1");
-		assertEquals("(无)", context);
+		verify(summaryService).scheduleIfNeeded(SESSION);
 	}
 
 }

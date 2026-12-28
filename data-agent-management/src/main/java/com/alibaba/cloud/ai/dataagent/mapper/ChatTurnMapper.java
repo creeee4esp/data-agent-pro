@@ -23,6 +23,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 问答轮次的读写。状态变更都是条件更新：条件不满足时影响 0 行，调用方据此知道状态已经变了。
@@ -52,6 +53,27 @@ public interface ChatTurnMapper {
 			VALUES (#{id}, #{sessionId}, #{turnNo}, #{question}, #{status}, #{threadId}, #{createTime})
 			""")
 	int insert(ChatTurn turn);
+
+	/** 插入一个已经结束的轮次（迁移旧聊天记忆用），带状态和结束时间。 */
+	@Insert("""
+			INSERT INTO chat_turn (id, session_id, turn_no, question, status, create_time, finish_time)
+			VALUES (#{id}, #{sessionId}, #{turnNo}, #{question}, #{status}, #{createTime}, #{finishTime})
+			""")
+	int insertFinished(ChatTurn turn);
+
+	/** 会话里轮次号大于 afterTurnNo 的已完成轮次，按轮次号排序（多轮历史、摘要用）。 */
+	@Select("""
+			SELECT * FROM chat_turn
+			WHERE session_id = #{sessionId} AND status = 'COMPLETED' AND turn_no > #{afterTurnNo}
+			ORDER BY turn_no
+			""")
+	List<ChatTurn> selectCompletedAfter(@Param("sessionId") String sessionId, @Param("afterTurnNo") int afterTurnNo);
+
+	@Select("""
+			SELECT COUNT(*) FROM chat_turn
+			WHERE session_id = #{sessionId} AND status = 'COMPLETED' AND turn_no > #{afterTurnNo}
+			""")
+	int countCompletedAfter(@Param("sessionId") String sessionId, @Param("afterTurnNo") int afterTurnNo);
 
 	/** 未结束状态之间的切换：只有 thread_id 和当前状态都对得上才改；回退分叉时同时换成新的 thread_id。 */
 	@Update("""

@@ -122,6 +122,9 @@ public class DataAgentProperties {
 		 */
 		private int resultMaxRows = 20;
 
+		/** 多轮历史里最近几轮带上 SQL（更早的轮次只有口径、计划、用表和结果形状） */
+		private int contextSqlTurns = 3;
+
 	}
 
 	@Getter

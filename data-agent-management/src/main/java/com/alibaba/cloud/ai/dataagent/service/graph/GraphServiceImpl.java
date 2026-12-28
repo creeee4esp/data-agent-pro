@@ -24,7 +24,6 @@ import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListe
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
-import com.alibaba.cloud.ai.dataagent.workflow.node.PlannerNode;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.MultiTurnContextManager;
 import com.alibaba.cloud.ai.dataagent.service.graph.Context.StreamContext;
@@ -182,7 +181,6 @@ public class GraphServiceImpl implements GraphService {
 		}
 		log.info("Stopping stream processing for threadId: {}", threadId);
 		StreamContext context = streamContextMap.remove(threadId);
-		multiTurnContextManager.discardPending(context != null ? context.getConversationId() : threadId);
 		if (context != null) {
 			// 客户端断开，结束根 Langfuse span。必须在 discardThread 清理累加器之前，
 			// 否则根 span 的 token 汇总会被提前清空。
@@ -274,7 +272,6 @@ public class GraphServiceImpl implements GraphService {
 		});
 
 		String multiTurnContext = multiTurnContextManager.buildContext(conversationId);
-		multiTurnContextManager.beginTurn(conversationId, query);
 		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(
 				Map.of(IS_ONLY_NL2SQL, nl2sqlOnly, INPUT_KEY, query, AGENT_ID, agentId, HUMAN_REVIEW_ENABLED,
 						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext, TURN_ID, turn.getId()),
@@ -305,9 +302,7 @@ public class GraphServiceImpl implements GraphService {
 
 		Map<String, Object> feedbackData = Map.of("feedback", !graphRequest.isRejectedPlan(), "feedback_content",
 				feedbackContent);
-		if (graphRequest.isRejectedPlan()) {
-			multiTurnContextManager.restartLastTurn(conversationId);
-		}
+		// 拒绝计划后 PLANNER 会重跑，新计划覆盖本轮的 PLAN 产物，不需要额外处理多轮历史
 		Map<String, Object> stateUpdate = new HashMap<>();
 		stateUpdate.put(HUMAN_FEEDBACK_DATA, feedbackData);
 		stateUpdate.put(MULTI_TURN_CONTEXT, multiTurnContextManager.buildContext(conversationId));
@@ -480,13 +475,10 @@ public class GraphServiceImpl implements GraphService {
 		List<Map<String, Object>> steering = steer == null ? null
 				: appendSteering(latestState.get(USER_STEERING), steer, run.getInterruptedNode());
 		if (steer != null) {
-			multiTurnContextManager.addSteering(conversationId, steer);
 			Object turnId = latestState.get(TURN_ID);
 			turnService.recordSteering(turnId == null ? null : turnId.toString(), steering);
 		}
-		if (target.isResetsPlan()) {
-			multiTurnContextManager.resetPlannerOutput(conversationId);
-		}
+		// 回退到 PLANNER 或更早时，PLANNER 重跑会覆盖 PLAN 产物并清掉旧的步骤产物，不需要额外处理多轮历史
 
 		RunnableConfig resumeConfig;
 		if (target.isCurrent()) {
@@ -654,7 +646,6 @@ public class GraphServiceImpl implements GraphService {
 
 	private void discardPausedRun(PausedRun run) {
 		releaseCheckpoint(RunnableConfig.builder().threadId(run.getThreadId()).build());
-		multiTurnContextManager.discardPending(run.getConversationId());
 		nodeTracingLifecycleListener.finishThread(run.getThreadId());
 	}
 
@@ -712,7 +703,6 @@ public class GraphServiceImpl implements GraphService {
 		log.error("Error in stream processing for threadId: {}: ", threadId, error);
 		StreamContext context = streamContextMap.remove(threadId);
 		turnService.failed(threadId);
-		multiTurnContextManager.discardPending(request.getConversationId());
 		releaseCheckpoint(RunnableConfig.builder().threadId(threadId).build());
 		if (context != null && !context.isCleaned()) {
 			// 结束 Langfuse span（失败）。先结束根 span 取走 token 汇总，再清理 listener 侧残留。
@@ -743,7 +733,6 @@ public class GraphServiceImpl implements GraphService {
 		String agentId = request.getAgentId();
 		String threadId = request.getThreadId();
 		log.info("Stream processing completed successfully for threadId: {}", threadId);
-		multiTurnContextManager.finishTurn(request.getConversationId());
 		RunnableConfig config = RunnableConfig.builder().threadId(threadId).build();
 		boolean awaitingHumanFeedback = isAwaitingHumanFeedback(request, config);
 		if (!awaitingHumanFeedback) {
@@ -755,6 +744,7 @@ public class GraphServiceImpl implements GraphService {
 		}
 		else {
 			turnService.completed(threadId, traceIdOf(context));
+			multiTurnContextManager.finishTurn(request.getConversationId());
 		}
 		if (context != null && !context.isCleaned()) {
 			// 结束 Langfuse span（成功）。必须在清理节点级 accumulator 之前，否则根 span 拿不到 token 汇总。
@@ -850,9 +840,6 @@ public class GraphServiceImpl implements GraphService {
 		if (!isTypeSign) {
 			context.appendOutput(chunk);
 			StreamContext.StepIdentity stepIdentity = context.resolveStep(node);
-			if (PlannerNode.class.getSimpleName().equals(node)) {
-				multiTurnContextManager.appendPlannerChunk(request.getConversationId(), chunk);
-			}
 			GraphNodeResponse response = GraphNodeResponse.builder()
 				.agentId(request.getAgentId())
 				.threadId(threadId)

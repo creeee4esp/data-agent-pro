@@ -23,8 +23,9 @@ import java.time.LocalDateTime;
 /**
  * 多轮上下文摘要：每个会话一行（表 chat_context_summary）。
  * <p>
- * 摘要覆盖第 1～{@code coveredTurns} 轮；之后的轮次以原文进入上下文。{@code version} 用于乐观锁， {@code leaseToken}
- * / {@code leaseUntil} 保证同一会话同时只有一个摘要任务。
+ * 摘要覆盖第 1～{@code coveredUntilTurnNo}
+ * 轮（chat_turn.turn_no，含）；之后的已完成轮次以原文进入上下文。{@code version} 用于乐观锁， {@code leaseToken} /
+ * {@code leaseUntil} 保证同一会话同时只有一个摘要任务。
  */
 @Data
 @NoArgsConstructor
@@ -34,7 +35,7 @@ public class ChatContextSummary {
 
 	private String summary;
 
-	private int coveredTurns;
+	private int coveredUntilTurnNo;
 
 	private int version;
 

@@ -285,7 +285,7 @@ STEERING 不经过记录器，在 `resume` 里收到提示时通过 `TurnService
    - 只处理在 `chat_session` 里存在、并且还没有任何轮次的会话。
    - 把聊天记忆里的消息按时间顺序配对，每一对（用户消息，助手消息）生成一个轮次：
      - 轮次字段：`turn_no` 从 1 开始，状态 COMPLETED，`question` 是用户消息，`create_time` 和 `finish_time` 分别取两条消息的时间，`thread_id` 和 `trace_id` 为空；
-     - 产物：一条 PLAN 产物，`payload_version = 0`，payload 为 `{"legacyText": "原计划文本"}`；
+     - 产物：一条 PLAN 产物，payload 为 `{"legacyText": "原计划文本"}`（多轮历史按有没有 `legacyText` 区分，不另设版本号）；
    - 找不到对应会话的记忆不迁移。这类记忆来自自己生成 conversationId 的客户端。
 3. 迁移完成后，代码不再读写 `spring_ai_chat_memory`。表保留一个版本，再删除。如果 `MessageWindowChatMemory` 这个 bean 没有其他使用方，一并移除。
 

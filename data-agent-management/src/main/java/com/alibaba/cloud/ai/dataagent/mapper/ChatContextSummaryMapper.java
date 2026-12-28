@@ -35,7 +35,7 @@ public interface ChatContextSummaryMapper {
 	ChatContextSummary selectByConversationId(@Param("conversationId") String conversationId);
 
 	/** 插入一行空摘要（覆盖 0 轮）；行已存在时数据库报主键冲突，由调用方忽略。 */
-	@Insert("INSERT INTO chat_context_summary (conversation_id, covered_turns, version, update_time) "
+	@Insert("INSERT INTO chat_context_summary (conversation_id, covered_until_turn_no, version, update_time) "
 			+ "VALUES (#{conversationId}, 0, 0, #{now})")
 	int insertEmpty(@Param("conversationId") String conversationId, @Param("now") LocalDateTime now);
 
@@ -48,12 +48,12 @@ public interface ChatContextSummaryMapper {
 	/**
 	 * 写入新摘要并释放租约。版本号和租约都要对得上：版本号变了说明已有别的任务写过（幂等），租约变了说明自己的租约已过期被接管。
 	 */
-	@Update("UPDATE chat_context_summary SET summary = #{summary}, covered_turns = #{coveredTurns}, "
+	@Update("UPDATE chat_context_summary SET summary = #{summary}, covered_until_turn_no = #{coveredUntilTurnNo}, "
 			+ "version = version + 1, lease_token = NULL, lease_until = NULL, update_time = #{now} "
 			+ "WHERE conversation_id = #{conversationId} AND version = #{version} AND lease_token = #{token}")
 	int updateSummary(@Param("conversationId") String conversationId, @Param("summary") String summary,
-			@Param("coveredTurns") int coveredTurns, @Param("version") int version, @Param("token") String token,
-			@Param("now") LocalDateTime now);
+			@Param("coveredUntilTurnNo") int coveredUntilTurnNo, @Param("version") int version,
+			@Param("token") String token, @Param("now") LocalDateTime now);
 
 	/** 释放自己的租约（只释放 token 相同的）。 */
 	@Update("UPDATE chat_context_summary SET lease_token = NULL, lease_until = NULL "

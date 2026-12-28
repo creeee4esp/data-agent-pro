@@ -202,7 +202,6 @@ class GraphServiceImplPauseTest {
 		assertTrue(registry.findPaused(threadId).isPresent());
 		verify(turnService).paused(threadId);
 		verify(checkpointSaver, never()).release(any(RunnableConfig.class));
-		verify(multiTurnContextManager, never()).discardPending(anyString());
 		verify(multiTurnContextManager, never()).finishTurn(anyString());
 		verify(nodeTracingLifecycleListener).interruptThread(threadId);
 		verify(nodeTracingLifecycleListener, never()).discardThread(anyString());
@@ -221,7 +220,6 @@ class GraphServiceImplPauseTest {
 		graphService.clientDisconnected(threadId, sink);
 
 		verify(checkpointSaver, never()).release(any(RunnableConfig.class));
-		verify(multiTurnContextManager, never()).discardPending(anyString());
 		assertTrue(registry.findPaused(threadId).isPresent());
 	}
 
@@ -350,10 +348,8 @@ class GraphServiceImplPauseTest {
 		assertEquals("扣掉退款", steering.get(1).get("text"));
 		assertEquals(2, steering.get(1).get("seq"));
 		assertEquals(SQL_GENERATE_NODE, steering.get(1).get("atNode"));
-		verify(multiTurnContextManager).addSteering("conv-1", "扣掉退款");
 		// 合并后的全部提示写成本轮的 STEERING 产物
 		verify(turnService).recordSteering("turn-1", steering);
-		verify(multiTurnContextManager, never()).resetPlannerOutput(anyString());
 		verify(langfuseReporter).startLLMSpan(eq("graph-resume"), any());
 		GraphNodeResponse rerun = events.stream()
 			.filter(e -> "SqlGenerateNode".equals(e.getNodeName()))
@@ -379,13 +375,12 @@ class GraphServiceImplPauseTest {
 		ArgumentCaptor<Map<String, Object>> update = ArgumentCaptor.forClass(Map.class);
 		verify(compiledGraph, timeout(2000)).updateState(any(RunnableConfig.class), update.capture());
 		assertFalse(update.getValue().containsKey(USER_STEERING));
-		verify(multiTurnContextManager, never()).addSteering(anyString(), anyString());
 		verify(turnService, never()).recordSteering(any(), any());
 		verify(compiledGraph, timeout(2000)).stream(isNull(), any(RunnableConfig.class));
 	}
 
 	@Test
-	void resume_interruptedPlanner_resetsPartialPlanInTurnHistory() throws Exception {
+	void resume_interruptedPlanner_rerunsFromTheCheckpoint() throws Exception {
 		pausedRun("run-3", PLANNER_NODE);
 		when(checkpointSaver.get(any(RunnableConfig.class)))
 			.thenReturn(Optional.of(checkpoint("FEASIBILITY_ASSESSMENT_NODE", PLANNER_NODE, new HashMap<>())));
@@ -395,7 +390,9 @@ class GraphServiceImplPauseTest {
 
 		graphService.graphStreamProcess(Sinks.many().unicast().onBackpressureBuffer(), resumeRequest("run-3", null));
 
-		verify(multiTurnContextManager, timeout(2000)).resetPlannerOutput("conv-1");
+		// 半截计划不用单独清理：PLANNER 重跑后新计划覆盖本轮的 PLAN 产物
+		verify(compiledGraph, timeout(2000)).stream(isNull(), any(RunnableConfig.class));
+		verify(turnService, timeout(2000)).resumed("run-3", "run-3");
 	}
 
 	@Test
@@ -453,7 +450,6 @@ class GraphServiceImplPauseTest {
 		ArgumentCaptor<RunnableConfig> config = ArgumentCaptor.forClass(RunnableConfig.class);
 		verify(checkpointSaver).release(config.capture());
 		assertEquals("old", config.getValue().threadId().orElseThrow());
-		verify(multiTurnContextManager).discardPending("conv-old");
 		verify(nodeTracingLifecycleListener).finishThread("old");
 		verify(turnService).expired("old");
 		verify(turnService, never()).expired("fresh");

@@ -45,7 +45,7 @@ class ChatContextSummaryMapperIntegrationTest {
 	void setUp() {
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_context_summary");
 		jdbcTemplate.execute("CREATE TABLE chat_context_summary (conversation_id VARCHAR(64) PRIMARY KEY, "
-				+ "summary TEXT, covered_turns INT NOT NULL DEFAULT 0, version INT NOT NULL DEFAULT 0, "
+				+ "summary TEXT, covered_until_turn_no INT NOT NULL DEFAULT 0, version INT NOT NULL DEFAULT 0, "
 				+ "lease_token VARCHAR(36), lease_until TIMESTAMP, update_time TIMESTAMP)");
 		mapper.insertEmpty(ID, now);
 	}
@@ -76,7 +76,7 @@ class ChatContextSummaryMapperIntegrationTest {
 
 		ChatContextSummary row = mapper.selectByConversationId(ID);
 		assertThat(row.getSummary()).isEqualTo("s");
-		assertThat(row.getCoveredTurns()).isEqualTo(11);
+		assertThat(row.getCoveredUntilTurnNo()).isEqualTo(11);
 		assertThat(row.getVersion()).isEqualTo(1);
 		assertThat(row.getLeaseToken()).isNull();
 		// 同一结果再写一次：版本号已变，不会重复写入

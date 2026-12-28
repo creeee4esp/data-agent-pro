@@ -21,7 +21,6 @@ import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -54,7 +53,7 @@ public class ContextSummaryService {
 
 	private final ChatContextSummaryMapper summaryMapper;
 
-	private final ChatMemoryRepository chatMemoryRepository;
+	private final TurnHistory turnHistory;
 
 	private final LlmService llmService;
 
@@ -67,11 +66,10 @@ public class ContextSummaryService {
 	 */
 	private final Set<String> runningTasks = ConcurrentHashMap.newKeySet();
 
-	public ContextSummaryService(ChatContextSummaryMapper summaryMapper, ChatMemoryRepository chatMemoryRepository,
-			LlmService llmService, @Qualifier("dbOperationExecutor") ExecutorService executorService,
-			DataAgentProperties properties) {
+	public ContextSummaryService(ChatContextSummaryMapper summaryMapper, TurnHistory turnHistory, LlmService llmService,
+			@Qualifier("dbOperationExecutor") ExecutorService executorService, DataAgentProperties properties) {
 		this.summaryMapper = summaryMapper;
-		this.chatMemoryRepository = chatMemoryRepository;
+		this.turnHistory = turnHistory;
 		this.llmService = llmService;
 		this.executorService = executorService;
 		this.properties = properties;
@@ -89,17 +87,16 @@ public class ContextSummaryService {
 	}
 
 	/**
-	 * 一轮结束后调用:摘要之后的原文超过上限时，提交一个异步摘要任务
-	 * @param totalTurns 当前会话的总轮数（含刚结束的这一轮）
+	 * 一轮结束后调用：摘要之后的已完成轮次超过上限时，提交一个异步摘要任务
 	 */
-	public void scheduleIfNeeded(String conversationId, int totalTurns) {
+	public void scheduleIfNeeded(String conversationId) {
 		DataAgentProperties.ContextSummary config = properties.getContextSummary();
 		if (!config.isEnabled() || !StringUtils.hasText(conversationId)) {
 			return;
 		}
 		ChatContextSummary current = summaryMapper.selectByConversationId(conversationId);
-		int covered = current == null ? 0 : current.getCoveredTurns();
-		if (totalTurns - covered <= config.getMaxRawTurns()) {
+		int covered = current == null ? 0 : current.getCoveredUntilTurnNo();
+		if (turnHistory.countCompletedAfter(conversationId, covered) <= config.getMaxRawTurns()) {
 			return;
 		}
 		if (!runningTasks.add(conversationId)) {
@@ -125,16 +122,19 @@ public class ContextSummaryService {
 		try {
 			// 抢到租约之后再读：拿到的版本号就是这次写入要校验的版本号
 			ChatContextSummary current = summaryMapper.selectByConversationId(conversationId);
-			List<ConversationTurn> turns = ConversationTurn
-				.fromMessages(chatMemoryRepository.findByConversationId(conversationId));
-			int covered = current.getCoveredTurns();
-			int end = Math.min(covered + config.getMaxBatchTurns(), turns.size() - config.getKeepRecentTurns());
-			if (end <= covered) {
+			int covered = current.getCoveredUntilTurnNo();
+			List<TurnHistory.Entry> pending = turnHistory.completedAfter(conversationId, covered);
+			// 最近 keepRecentTurns 轮保留原文，一次最多合并 maxBatchTurns 轮
+			int take = Math.min(config.getMaxBatchTurns(), pending.size() - config.getKeepRecentTurns());
+			if (take <= 0) {
 				return;
 			}
-			String summary = requestSummary(current.getSummary(), covered, turns.subList(covered, end), end);
+			List<TurnHistory.Entry> batch = pending.subList(0, take);
+			int end = batch.get(batch.size() - 1).turn().getTurnNo();
+			String summary = requestSummary(current.getSummary(), covered, batch, end);
 			if (!StringUtils.hasText(summary)) {
-				log.warn("Empty summary for conversation {}, turns {}-{}", conversationId, covered + 1, end);
+				log.warn("Empty summary for conversation {}, turns {}-{}", conversationId,
+						batch.get(0).turn().getTurnNo(), end);
 				return;
 			}
 			written = summaryMapper.updateSummary(conversationId, summary.trim(), end, current.getVersion(), token,
@@ -171,15 +171,16 @@ public class ContextSummaryService {
 		}
 	}
 
-	private String requestSummary(String oldSummary, int covered, List<ConversationTurn> turns, int end) {
+	private String requestSummary(String oldSummary, int covered, List<TurnHistory.Entry> turns, int end) {
 		StringBuilder text = new StringBuilder();
-		for (int i = 0; i < turns.size(); i++) {
-			text.append("第 ").append(covered + i + 1).append(" 轮\n").append(turns.get(i).format()).append("\n\n");
+		for (TurnHistory.Entry turn : turns) {
+			// 摘要不需要 SQL：只保留口径、计划、用表和结果形状
+			text.append(turnHistory.format(turn, false)).append("\n\n");
 		}
 		Map<String, Object> params = new HashMap<>();
 		params.put("old_summary", StringUtils.hasText(oldSummary) ? oldSummary : "无");
 		params.put("covered_turns", covered);
-		params.put("start_turn", covered + 1);
+		params.put("start_turn", turns.get(0).turn().getTurnNo());
 		params.put("end_turn", end);
 		params.put("turns", text.toString().trim());
 		String prompt = PromptConstant.getContextSummaryPromptTemplate().render(params);

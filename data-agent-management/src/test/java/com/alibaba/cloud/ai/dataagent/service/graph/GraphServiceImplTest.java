@@ -361,7 +361,6 @@ class GraphServiceImplTest {
 	@Test
 	void stopStreamProcessing_unknownThread_doesNothing() {
 		assertDoesNotThrow(() -> graphService.stopStreamProcessing("unknown-thread"));
-		verify(multiTurnContextManager).discardPending("unknown-thread");
 	}
 
 	/** 同一 threadId 换了新连接（比如人工审核后恢复执行）：旧连接迟到的断开事件不能停掉新任务。 */
@@ -381,7 +380,6 @@ class GraphServiceImplTest {
 
 		graphService.clientDisconnected(request.getThreadId(), stale);
 
-		verify(multiTurnContextManager, never()).discardPending("conversation-stale");
 		verify(nodeTracingLifecycleListener, never()).discardThread(request.getThreadId());
 	}
 
@@ -400,7 +398,6 @@ class GraphServiceImplTest {
 
 		graphService.clientDisconnected(request.getThreadId(), sink);
 
-		verify(multiTurnContextManager).discardPending("conversation-current");
 		verify(nodeTracingLifecycleListener).discardThread(request.getThreadId());
 	}
 
@@ -433,7 +430,6 @@ class GraphServiceImplTest {
 		assertTrue(subscribed.await(2, TimeUnit.SECONDS));
 
 		graphService.stopStreamProcessing(runId);
-		verify(multiTurnContextManager).discardPending("conversation-to-stop");
 		verify(langfuseReporter).endSpanSuccess(eq(mockSpan), eq(runId), anyString());
 	}
 
@@ -567,7 +563,6 @@ class GraphServiceImplTest {
 		graphService.stopStreamProcessingByConversationId("conversation-to-cancel");
 
 		assertTrue(cancelled.await(2, TimeUnit.SECONDS));
-		verify(multiTurnContextManager).discardPending("conversation-to-cancel");
 		var configCaptor = org.mockito.ArgumentCaptor.forClass(RunnableConfig.class);
 		try {
 			verify(checkpointSaver).release(configCaptor.capture());
@@ -691,6 +686,8 @@ class GraphServiceImplTest {
 		// mockSpan 没有有效的 SpanContext，相当于 Langfuse 关闭：traceId 为空
 		verify(turnService, timeout(2000)).completed(request.getThreadId(), null);
 		verify(turnService, never()).waitingReview(anyString());
+		// 正常结束才可能触发摘要
+		verify(multiTurnContextManager, timeout(2000)).finishTurn("c");
 	}
 
 	@Test
@@ -714,6 +711,7 @@ class GraphServiceImplTest {
 
 		verify(turnService, timeout(2000)).waitingReview(request.getThreadId());
 		verify(turnService, never()).completed(anyString(), any());
+		verify(multiTurnContextManager, never()).finishTurn(anyString());
 	}
 
 	@Test

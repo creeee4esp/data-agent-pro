@@ -53,4 +53,14 @@ public interface ChatTurnArtifactMapper {
 	@Select("SELECT * FROM chat_turn_artifact WHERE turn_id = #{turnId} ORDER BY step_no, kind")
 	List<ChatTurnArtifact> selectByTurn(@Param("turnId") String turnId);
 
+	/** 多个轮次的产物，按轮次、步骤号、类型排序（生成多轮历史时一次取回）。 */
+	@Select("""
+			<script>
+			SELECT * FROM chat_turn_artifact WHERE turn_id IN
+			<foreach collection="turnIds" item="turnId" open="(" separator="," close=")">#{turnId}</foreach>
+			ORDER BY turn_id, step_no, kind
+			</script>
+			""")
+	List<ChatTurnArtifact> selectByTurnIds(@Param("turnIds") List<String> turnIds);
+
 }

@@ -23,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 一轮对话：用户问题 + AI 计划。多轮记忆按消息存储，计数、截取和摘要都按"轮"进行，两处共用这里的配对规则。
+ * 旧聊天记忆里的一轮：用户问题 + AI 计划。只用于把旧记忆迁移成问答轮次（{@link LegacyChatMemoryMigrator}）。
  */
 @Getter
 public final class ConversationTurn {
@@ -53,13 +53,6 @@ public final class ConversationTurn {
 			}
 		}
 		return turns;
-	}
-
-	/**
-	 * 上下文和摘要prompt里的格式
-	 */
-	public String format() {
-		return "用户: " + question + "\nAI计划: " + plan;
 	}
 
 }
