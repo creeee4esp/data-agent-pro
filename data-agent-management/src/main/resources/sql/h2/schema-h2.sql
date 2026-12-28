@@ -311,7 +311,7 @@ CREATE TABLE IF NOT EXISTS chat_turn_artifact (
   kind VARCHAR(32) NOT NULL COMMENT '产物类型',
   step_no INT NOT NULL DEFAULT 0 COMMENT '计划步骤号，0 表示整轮级别',
   payload_version INT NOT NULL DEFAULT 1 COMMENT 'payload 结构版本',
-  payload JSON NOT NULL COMMENT '产物内容',
+  payload TEXT NOT NULL COMMENT '产物内容（JSON 文本；H2 的 JSON 列会把字符串参数存成 JSON 字符串，所以用 TEXT）',
   update_time TIMESTAMP(3) NOT NULL COMMENT '最后写入时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_chat_turn_artifact (turn_id, kind, step_no),

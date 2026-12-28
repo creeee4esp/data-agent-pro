@@ -19,6 +19,7 @@ import com.alibaba.cloud.ai.dataagent.properties.CodeExecutorProperties;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.properties.FileStorageProperties;
 import com.alibaba.cloud.ai.dataagent.properties.OssStorageProperties;
+import com.alibaba.cloud.ai.dataagent.service.chat.TurnArtifactRecorder;
 import com.alibaba.cloud.ai.dataagent.service.file.FileStorageService;
 import com.alibaba.cloud.ai.dataagent.service.file.FileStorageServiceFactory;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
@@ -330,12 +331,13 @@ public class DataAgentConfiguration implements DisposableBean {
 
 	@Bean
 	public CompileConfig nl2sqlGraphCompileConfig(BaseCheckpointSaver checkpointSaver,
-			NodeTracingLifecycleListener nodeTracingLifecycleListener) {
+			NodeTracingLifecycleListener nodeTracingLifecycleListener, TurnArtifactRecorder turnArtifactRecorder) {
 		SaverConfig saverConfig = SaverConfig.builder().register(checkpointSaver).build();
 		return CompileConfig.builder()
 			.saverConfig(saverConfig)
 			.interruptBefore(HUMAN_FEEDBACK_NODE)
 			.withLifecycleListener(nodeTracingLifecycleListener)
+			.withLifecycleListener(turnArtifactRecorder)
 			.build();
 	}
 

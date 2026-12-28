@@ -481,6 +481,8 @@ public class GraphServiceImpl implements GraphService {
 				: appendSteering(latestState.get(USER_STEERING), steer, run.getInterruptedNode());
 		if (steer != null) {
 			multiTurnContextManager.addSteering(conversationId, steer);
+			Object turnId = latestState.get(TURN_ID);
+			turnService.recordSteering(turnId == null ? null : turnId.toString(), steering);
 		}
 		if (target.isResetsPlan()) {
 			multiTurnContextManager.resetPlannerOutput(conversationId);

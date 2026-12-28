@@ -109,6 +109,21 @@ public class DataAgentProperties {
 
 	}
 
+	/** 问答轮次和产物，前缀 spring.ai.alibaba.data-agent.turn */
+	private Turn turn = new Turn();
+
+	@Getter
+	@Setter
+	public static class Turn {
+
+		/**
+		 * RESULT 产物最多保存几行；超过的部分只记行数（truncated = true）。第一版的多轮历史和追问只用列名和行数，
+		 * 行数据留给以后的"追问结果"和调试，所以默认只存少量
+		 */
+		private int resultMaxRows = 20;
+
+	}
+
 	@Getter
 	@Setter
 	public static class Llm {

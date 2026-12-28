@@ -19,10 +19,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import com.alibaba.cloud.ai.dataagent.entity.ChatMessage;
 import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurnArtifact;
+import com.alibaba.cloud.ai.dataagent.service.chat.TurnArtifactService;
 import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,10 +51,14 @@ class ChatTurnMapperIntegrationTest {
 	@Autowired
 	private ChatMessageMapper messageMapper;
 
+	@Autowired
+	private ChatTurnArtifactMapper artifactMapper;
+
 	private TurnService turnService;
 
 	@BeforeEach
 	void setUp() {
+		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_turn_artifact");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_message");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_turn");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_session");
@@ -66,6 +73,7 @@ class ChatTurnMapperIntegrationTest {
 				+ "trace_id VARCHAR(32), parent_turn_id VARCHAR(36), follow_up_type VARCHAR(16), "
 				+ "create_time TIMESTAMP(3) NOT NULL, finish_time TIMESTAMP(3), "
 				+ "CONSTRAINT uk_chat_turn_session_no UNIQUE (session_id, turn_no))");
+		jdbcTemplate.execute(ChatTurnArtifactMapperIntegrationTest.CREATE_ARTIFACT_TABLE);
 		LocalDateTime now = LocalDateTime.now();
 		sessionMapper.insert(ChatSession.builder()
 			.id("s1")
@@ -75,7 +83,23 @@ class ChatTurnMapperIntegrationTest {
 			.createTime(now)
 			.updateTime(now)
 			.build());
-		turnService = new TurnService(turnMapper, sessionMapper, messageMapper);
+		turnService = new TurnService(turnMapper, sessionMapper, messageMapper,
+				new TurnArtifactService(artifactMapper));
+	}
+
+	@Test
+	void recordSteering_writesMergedHintsAsOneArtifact() {
+		ChatTurn turn = turnService.startTurn("s1", "1", "q", "g1");
+
+		turnService.recordSteering(turn.getId(), List.of(Map.of("seq", 1, "text", "扣掉退款")));
+		turnService.recordSteering(turn.getId(),
+				List.of(Map.of("seq", 1, "text", "扣掉退款"), Map.of("seq", 2, "text", "按周")));
+		turnService.recordSteering(turn.getId(), List.of());
+
+		List<ChatTurnArtifact> artifacts = artifactMapper.selectByTurn(turn.getId());
+		assertThat(artifacts).hasSize(1);
+		assertThat(artifacts.get(0).getKind()).isEqualTo("STEERING");
+		assertThat(artifacts.get(0).getPayload()).contains("按周").contains("\"items\"");
 	}
 
 	@Test

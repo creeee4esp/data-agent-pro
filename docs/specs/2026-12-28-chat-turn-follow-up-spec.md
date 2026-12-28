@@ -114,9 +114,9 @@ CREATE TABLE IF NOT EXISTS chat_turn_artifact (
 |---|---|---|---|
 | PLAN | 整轮 | 一 | `{"thoughtProcess": "...", "steps": [{"step": 1, "tool": "SQL", "instruction": "..."}]}` |
 | STEERING | 整轮 | 一 | `{"items": [{"seq": 1, "text": "...", "atNode": "...", "time": "..."}]}`，结构同图状态里的 `USER_STEERING` |
-| SCHEMA | 整轮 | 一 | `{"dialect": "mysql", "tables": [{"name": "...", "columns": ["..."]}], "tableRelation": <TABLE_RELATION_OUTPUT 原样序列化>, "semanticModelPrompt": "..."}`。`tables` 给模型看，后两项用于复用时还原状态 |
+| SCHEMA | 整轮 | 一 | `{"dialect": "mysql", "tables": [{"name": "...", "columns": ["..."]}]}`。只存表名和列名：多轮历史和追问判断只用到这些；复用时按表名重新生成完整的表结构和语义模型提示（见 6.5），不存快照 |
 | SQL | 步骤 | 一 | `{"instruction": "步骤说明", "sql": "..."}` |
-| RESULT | 步骤 | 一 | `{"columns": ["..."], "rowCount": 12, "rows": [[...]], "truncated": false}`，`rows` 最多 `turn.result-max-rows` 行 |
+| RESULT | 步骤 | 一 | `{"columns": ["..."], "rowCount": 12, "rows": [[...]], "truncated": false}`，`rows` 最多 `turn.result-max-rows` 行（默认 20）。第一版只用列名和行数，行数据留给以后的"追问结果"和调试 |
 | ANSWER | 整轮 | 一 | `{"text": "..."}`：`FINAL_ANSWER` 的内容，例如闲聊回复、可行性评估给出的"无法回答"原因，截断到 1,000 字 |
 | FRAME | 整轮 | 三 | `{"resolvedQuery": "...", "metrics": [], "dimensions": [], "filters": [], "timeRange": {"from": "...", "to": "..."}, "compareTo": null}` |
 | ROUTE | 整轮 | 三 | `{"changes": [...], "needsNewData": false, "aboutPreviousResult": false, "rule": "R-REFINE", "executed": "REUSE", "reused": ["SCHEMA", "SQL#1"], "skippedNodes": [...], "userForced": false, "fallback": null}` |
@@ -153,7 +153,7 @@ ALTER TABLE chat_context_summary
 
 1. **一个会话同一时间最多一个未结束的轮次。** 创建新轮次时，先结束上一个未结束的轮次（见 5.1）。所以"最新一轮"总是唯一的。
 2. **一轮里的所有执行共用一个 `turn_id`。** `TURN_ID` 在开始时写进图的状态。回退分叉会复制状态，所以 `turn_id` 会跟着带过去。
-3. **每个（轮次, 类型, 步骤）只保留一份产物，后写入的覆盖先写入的。** 轮次正常完成时，删掉不属于最终计划的步骤产物。
+3. **每个（轮次, 类型, 步骤）只保留一份产物，后写入的覆盖先写入的。** 写入新的 PLAN 时，先删掉这一轮所有的步骤级产物（见 5.3）。
 4. **只有 COMPLETED 的轮次的产物会被读取**，包括多轮历史、追问复用和评分。其他状态的轮次，产物可能不完整。
 5. **复用时把产物复制到本轮，不引用别的轮次。** 每轮的产物都是完整的，读取时不用顺着依赖一轮轮往回找。
 6. **后端逻辑只读轮次和产物。**
@@ -174,7 +174,7 @@ ALTER TABLE chat_context_summary
 | 恢复并回退分叉 | `resume` 的分叉分支 | → RUNNING，`thread_id` 改为新的 | 当前是 PAUSED，`thread_id` 是旧值 |
 | 停下等审批 | `handleStreamComplete` 中 `awaitingHumanFeedback` 为真 | → WAITING_REVIEW | 当前是 RUNNING |
 | 审批后继续 | `handleHumanFeedback` | → RUNNING | 当前是 WAITING_REVIEW |
-| 正常完成 | `handleStreamComplete` 其余情况 | → COMPLETED，写 `trace_id`、`finish_time`；清理多余的步骤产物 | 当前是 RUNNING，`thread_id` 一致 |
+| 正常完成 | `handleStreamComplete` 其余情况 | → COMPLETED，写 `trace_id`、`finish_time` | 当前是 RUNNING，`thread_id` 一致 |
 | 出错 | `handleStreamError` | → FAILED | 当前未结束 |
 | 停止、客户端断开 | `stopStreamProcessing` | → CANCELLED | 当前未结束 |
 | 暂停超时 | `cleanupExpiredPausedRuns` | → EXPIRED | 当前是 PAUSED |
@@ -210,29 +210,25 @@ ALTER TABLE chat_context_summary
 |---|---|---|
 | `TABLE_RELATION_NODE` | `TABLE_RELATION_OUTPUT`、`GENEGRATED_SEMANTIC_MODEL_PROMPT`、`DB_DIALECT_TYPE` | SCHEMA |
 | `PLANNER_NODE` | `PLANNER_NODE_OUTPUT` | PLAN |
-| `SQL_EXECUTE_NODE`（这一步执行成功时） | `SQL_GENERATE_OUTPUT`、`SQL_EXECUTE_NODE_OUTPUT` 里这一步的结果、计划步骤号 | SQL、RESULT（`step_no` = 这一步的步骤号） |
+| `SQL_EXECUTE_NODE`（这一步执行成功时） | `SQL_GENERATE_OUTPUT`、`SQL_EXECUTE_NODE_OUTPUT` 里这一步的结果（key 为 `step_<n>`）、计划步骤号 | SQL、RESULT（`step_no` = 这一步的步骤号） |
 | `INTENT_RECOGNITION_NODE`、`FEASIBILITY_ASSESSMENT_NODE` | `FINAL_ANSWER`（有值时） | ANSWER |
 | `QUERY_ENHANCE_NODE`（阶段三） | `QUERY_ENHANCE_NODE_OUTPUT` 里的 frame | FRAME |
 | `TURN_REUSE_NODE`（阶段三） | 同 `TABLE_RELATION_NODE` | SCHEMA |
 
-STEERING 不经过记录器，在 `resume` 里收到提示时直接写入（覆盖写，内容是合并后的全部提示）。
+STEERING 不经过记录器，在 `resume` 里收到提示时通过 `TurnService.recordSteering` 写入（覆盖写，内容是合并后的全部提示）。
 
-写入用覆盖写：
+**怎么判断一步 SQL 执行成功**：`SqlExecuteNode` 只在成功时把 `PLAN_CURRENT_STEP` 加 1；失败时步骤号不变，流程回到 SQL 生成重试。所以记录器在 `before()` 记下执行前的步骤号 n，`after()` 里步骤号变成 n+1 才写 SQL#n、RESULT#n。只看 `after()` 的状态会把失败的 SQL 记到上一步。
 
-```sql
-INSERT INTO chat_turn_artifact (turn_id, kind, step_no, payload_version, payload)
-VALUES (?, ?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE payload = VALUES(payload), payload_version = VALUES(payload_version);
-```
+**覆盖写**只用标准 SQL，MySQL 和 H2 一套写法：先 `UPDATE`；影响 0 行再 `INSERT`；`INSERT` 撞上并发写入的同一行（唯一约束冲突）时再 `UPDATE` 一次。H2 的 `payload` 列用 `TEXT`：H2 的 `JSON` 列收到字符串参数时会存成 JSON 字符串，读回来不是原对象。
 
-H2 用 `MERGE INTO … KEY (turn_id, kind, step_no)`。
+**写入新的 PLAN 时，先删掉这一轮所有的步骤级产物**（`step_no > 0`）：步骤产物总是在计划之后产生，计划变了旧步骤就作废，之后执行的步骤会重新写入。
 
 这样做以后，下面几种情况都不用单独处理：
 - SQL 重试、计划修复会覆盖旧版本；
 - 用户拒绝计划后，`PLANNER_NODE` 重跑，新计划覆盖旧计划。现在的 `restartLastTurn` 也就不需要了；
-- 回退重跑的节点会覆盖旧产物。
+- 回退重跑的节点会覆盖旧产物；回退到计划及更早的步骤时，旧的步骤产物随新计划一起清掉。
 
-正常完成时，删除不属于最终计划的步骤产物：`DELETE … WHERE turn_id = ? AND step_no > ?`，参数是最终计划的步骤数。
+正常完成时不需要再清理任何产物。
 
 写入失败只记 warn 日志，不影响本次回答。代价是这一轮的产物可能不完整，下一轮追问时会因为缺产物而按新问题处理（见 6.4）。
 
@@ -301,7 +297,7 @@ H2 用 `MERGE INTO … KEY (turn_id, kind, step_no)`。
   - `TurnService` 的每一种状态转换，以及条件不满足时不更新；
   - 记录器的每条登记都能正确地从状态里取值；
   - 覆盖写：重试后只剩一份产物；
-  - 完成时清理多余的步骤产物；
+  - 写入新计划时清掉旧的步骤产物；
   - `buildContext` 的格式，包括闲聊轮次、截断规则、只有最近几轮带 SQL；
   - 迁移任务可以重复执行，并且 `covered_until_turn_no` 和迁移出的轮次能对上。
 - 集成测试：一次运行经历暂停、回退、审批，最后只有一个轮次，`thread_id` 是分叉后的值，产物都是最终版本。
@@ -331,7 +327,7 @@ SQL_GENERATE 发现复用的表不够 → SCHEMA_RECALL（兜底，每轮最多�
   - 请求带了 `forceNew = true`；
   - `follow-up.enabled = false`。
 
-`max-age` 是快照过期的简单处理：太久以前的轮次，表结构和业务知识可能已经变了，所以不复用。以后可以改成"知识或数据源的更新时间晚于那一轮的完成时间就不复用"（第 9 节第 7 项）。
+`max-age` 处理的是"那一轮的问题和口径太旧"：表结构和语义模型在复用时会重新生成（6.5），不受这个影响。以后可以改成"知识或数据源的更新时间晚于那一轮的完成时间就不复用"（第 9 节第 7 项）。
 
 ### 6.3 问题改写节点的输出扩展
 
@@ -386,19 +382,21 @@ prompt 里要写清楚以下几点：
 新增节点 `TURN_REUSE_NODE`，不调模型。在 Langfuse 里能直接看出这一轮走了复用。它做三件事：
 
 1. 读取被依赖的那一轮（`parent_turn_id`）的 SCHEMA、PLAN、SQL 产物；
-2. 还原状态：
-   - `TABLE_RELATION_OUTPUT`：从 SCHEMA 的 `tableRelation` 反序列化；
-   - `GENEGRATED_SEMANTIC_MODEL_PROMPT`；
-   - `DB_DIALECT_TYPE`；
+2. 按 SCHEMA 里的表名**重新生成**状态，不调模型，用的是 `TableRelationNode` 里确定性的那部分逻辑：
+   - `TABLE_RELATION_OUTPUT`：按表名取回这几张表当前的表文档和列文档，用 `schemaService.buildSchemaFromDocuments` 构建。带上这几张表的**全部列**，不只是那一轮精选出的列：改条件的追问常常要用同一张表的其他列（例如"只看华东"要用 `receiver_province`）；
+   - `GENEGRATED_SEMANTIC_MODEL_PROMPT`：`semanticModelService.getByAgentIdAndTableNames` 加 `buildSemanticModelPrompt`，和 `TableRelationNode` 相同；
+   - `DB_DIALECT_TYPE`：`databaseUtil.getAgentDbConfig(agentId).getDialectType()`；
 3. 写入状态 key `FOLLOW_UP_BASE`：那一轮的计划步骤、每步的 SQL，以及 `changes`。
 
-为什么只还原这三个 key：按 `NodeIoRegistry` 的登记，被跳过的三个节点里，下游节点只会读 `TABLE_RELATION_NODE` 写的这三个 key。`TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT`、`COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT` 只有 `TABLE_RELATION_NODE` 自己读，`FEASIBILITY_ASSESSMENT_NODE_OUTPUT` 没有下游读取方。`EVIDENCE` 在本轮已经重新召回过。
+重新生成而不是存快照：表描述、语义模型改过以后复用到的是新内容；每轮的 SCHEMA 产物也只有几百字节。
 
-产物缺失或反序列化失败时，不报错，改走完整流程：
+为什么只生成这三个 key：按 `NodeIoRegistry` 的登记，被跳过的三个节点里，下游节点只会读 `TABLE_RELATION_NODE` 写的这三个 key。`TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT`、`COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT` 只有 `TABLE_RELATION_NODE` 自己读，`FEASIBILITY_ASSESSMENT_NODE_OUTPUT` 没有下游读取方。`EVIDENCE` 在本轮已经重新召回过。
+
+产物缺失、或者表已经不存在（取不到表文档）时，不报错，改走完整流程：
 - 设置 `FOLLOW_UP_DECISION.executed = FULL` 和 `fallback = "无法还原第 N 轮的选表"`；
 - 由新的 `TurnReuseDispatcher` 送到 `SCHEMA_RECALL_NODE`。
 
-还原成功时，由记录器把还原出的选表写成本轮的 SCHEMA 产物（规则 5：复制，不引用）。
+还原成功时，由记录器把这次生成的选表写成本轮的 SCHEMA 产物（规则 5：复制，不引用）。
 
 `planner.txt` 和 `new-sql-generate.txt` 各新增变量 `{follow_up_base}`，放在 prompt 末尾。不是复用的轮次，这个变量为空字符串。写进去的内容是：
 
@@ -463,7 +461,7 @@ prompt 里要写清楚以下几点：
 
 | 配置 | 默认值 | 说明 |
 |---|---|---|
-| `turn.result-max-rows` | 200 | RESULT 产物最多保存几行 |
+| `turn.result-max-rows` | 20 | RESULT 产物最多保存几行 |
 | `turn.context-sql-turns` | 3 | 多轮历史里，最近几轮带 SQL |
 | `follow-up.enabled` | true | 阶段三的开关。关闭后候选总是为空，所有问题都走完整流程 |
 | `follow-up.candidate-turns` | 5 | 追问候选最多几轮 |
@@ -487,14 +485,15 @@ prompt 里要写清楚以下几点：
 
 写本文时以下几项没有逐一核对代码。实现前先确认，有出入就更新本文：
 
-1. 图生命周期监听器的接口和方法签名（阶段一已确认签名：`GraphLifecycleListener` 的 `before/after(String nodeId, Map<String, Object> state, RunnableConfig config, Long curTime)` 和 `onError(nodeId, state, ex, config)`）。节点执行完的回调里拿到的状态，是否已经包含这个节点写入的值？能否同时注册多个监听器？
-2. SQL 产物的步骤号从哪里取。`SQL_EXECUTE_NODE` 会更新 `PLAN_CURRENT_STEP`，要取执行前的值。
-3. `TABLE_RELATION_OUTPUT` 的 Java 类型能否用项目里的 Jackson 原样序列化和反序列化。
-4. ~~已部署的环境怎么加表、加列~~（阶段一已确认：用 `sql/upgrade/` 下只执行一次的升级脚本，见 5.7；H2 支持 `JSON` 类型）。`MERGE` 在 H2 上的写法在实现产物写入时再确认。
+1. ~~图生命周期监听器的接口~~（已确认：`GraphLifecycleListener` 的方法都有默认实现；`after()` 拿到的状态已包含本节点写入的值；`CompileConfig.Builder.withLifecycleListener` 往队列里追加，可以注册多个）。
+2. ~~SQL 产物的步骤号从哪里取~~（已确认：`before()` 记下执行前的 `PLAN_CURRENT_STEP`，见 5.3）。
+3. ~~`TABLE_RELATION_OUTPUT` 能否原样序列化~~（不再需要：SCHEMA 只存表名和列名，复用时重新生成，见 6.5）。`TABLE_RELATION_OUTPUT` 从 checkpoint 恢复后可能是 `Map`，记录器用 Jackson `convertValue` 处理。
+4. ~~已部署的环境怎么加表、加列~~（阶段一已确认：用 `sql/upgrade/` 下只执行一次的升级脚本，见 5.7）。覆盖写不用 `MERGE`，见 5.3。
 5. ~~会话标题生成的触发方式~~（阶段一已确认：后端在 `turn_no = 1` 时调用 `SessionTitleService.scheduleTitleGeneration`；它自己会跳过已有自定义标题的会话）。
 6. 闲聊和判断为无法回答时，`FINAL_ANSWER` 由哪个节点写入，记录器能否在那个节点执行完时读到。
 7. 有没有可用的"知识或数据源更新时间"，用来替代 6.2 里的 `max-age`。
 8. Spring AI JDBC 聊天记忆的表名和列名，以及除了 `MultiTurnContextManager`、`ContextSummaryService`、`MessageWindowChatMemory` 这个 bean 之外，还有没有别的地方在读写它。
+9. 复用时怎么按表名取回这几张表的表文档和列文档（6.5）。agentic linker 的 `describe_tables` 工具做的是同一件事，优先复用它的取法。
 
 ## 10. 默认决定
 
@@ -504,7 +503,7 @@ prompt 里要写清楚以下几点：
 | D2 | 路线由谁决定 | 代码规则（`FollowUpRouter`），模型只负责描述变化 |
 | D3 | 第一版执行哪些路线 | 只执行 NEW 和 REFINE。EXTEND、ABOUT_RESULT 会识别并记录，但按完整流程执行 |
 | D4 | 产物怎么存 | payload 存 JSON，结构由 kind 和版本号决定。出现查询需求后再加列 |
-| D5 | 结果存多少 | 最多 200 行，可以配置 |
+| D5 | 结果存多少 | 最多 20 行，可以配置。第一版只用列名和行数 |
 | D6 | 旧会话的记忆 | 迁移成轮次和 legacy 格式的 PLAN 产物 |
 | D7 | 用户消息谁来写 | 后端，在创建轮次的同一个事务里写入 |
 | D8 | 新问题到来时还有没结束的轮次 | 结束上一轮，状态改为 CANCELLED（处理方式见 5.1） |

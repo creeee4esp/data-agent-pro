@@ -329,6 +329,7 @@ class GraphServiceImplPauseTest {
 		List<Map<String, Object>> existing = new ArrayList<>();
 		existing.add(Map.of("seq", 1, "text", "只看华东区"));
 		state.put(USER_STEERING, existing);
+		state.put(com.alibaba.cloud.ai.dataagent.constant.Constant.TURN_ID, "turn-1");
 		when(checkpointSaver.get(any(RunnableConfig.class)))
 			.thenReturn(Optional.of(checkpoint(PLANNER_NODE, SQL_GENERATE_NODE, state)));
 		when(compiledGraph.updateState(any(RunnableConfig.class), anyMap()))
@@ -350,6 +351,8 @@ class GraphServiceImplPauseTest {
 		assertEquals(2, steering.get(1).get("seq"));
 		assertEquals(SQL_GENERATE_NODE, steering.get(1).get("atNode"));
 		verify(multiTurnContextManager).addSteering("conv-1", "扣掉退款");
+		// 合并后的全部提示写成本轮的 STEERING 产物
+		verify(turnService).recordSteering("turn-1", steering);
 		verify(multiTurnContextManager, never()).resetPlannerOutput(anyString());
 		verify(langfuseReporter).startLLMSpan(eq("graph-resume"), any());
 		GraphNodeResponse rerun = events.stream()
@@ -377,6 +380,7 @@ class GraphServiceImplPauseTest {
 		verify(compiledGraph, timeout(2000)).updateState(any(RunnableConfig.class), update.capture());
 		assertFalse(update.getValue().containsKey(USER_STEERING));
 		verify(multiTurnContextManager, never()).addSteering(anyString(), anyString());
+		verify(turnService, never()).recordSteering(any(), any());
 		verify(compiledGraph, timeout(2000)).stream(isNull(), any(RunnableConfig.class));
 	}
 

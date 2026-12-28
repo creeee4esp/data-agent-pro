@@ -18,6 +18,7 @@ package com.alibaba.cloud.ai.dataagent.service.chat;
 import com.alibaba.cloud.ai.dataagent.entity.ChatMessage;
 import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import com.alibaba.cloud.ai.dataagent.enums.ArtifactKind;
 import com.alibaba.cloud.ai.dataagent.enums.TurnStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatMessageMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatSessionMapper;
@@ -31,6 +32,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 
@@ -52,6 +55,8 @@ public class TurnService {
 	private final ChatSessionMapper sessionMapper;
 
 	private final ChatMessageMapper messageMapper;
+
+	private final TurnArtifactService artifactService;
 
 	/** 会话里还没结束的轮次，没有时返回 null。 */
 	public ChatTurn findOpenTurn(String sessionId) {
@@ -125,6 +130,13 @@ public class TurnService {
 
 	public void expired(String threadId) {
 		finish(threadId, TurnStatus.EXPIRED);
+	}
+
+	/** 恢复时补充的提示：写成 STEERING 产物，内容是合并后的全部提示（覆盖写）。 */
+	public void recordSteering(String turnId, List<Map<String, Object>> steering) {
+		if (steering != null && !steering.isEmpty()) {
+			artifactService.save(turnId, ArtifactKind.STEERING, 0, Map.of("items", steering));
+		}
 	}
 
 	/** 服务启动：运行中、暂停中的轮次已经无法恢复（暂停记录只在内存里），标为过期。 */
