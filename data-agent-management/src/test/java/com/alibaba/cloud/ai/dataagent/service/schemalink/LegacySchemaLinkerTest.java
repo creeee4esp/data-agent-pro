@@ -18,7 +18,6 @@ package com.alibaba.cloud.ai.dataagent.service.schemalink;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -59,7 +58,7 @@ class LegacySchemaLinkerTest {
 		when(schemaService.getColumnDocumentsByTableName(DATASOURCE_ID, Arrays.asList("orders", "users")))
 			.thenReturn(columnDocs);
 
-		LinkedSchema result = linker.link(request(null));
+		LinkedSchema result = linker.link(request());
 
 		assertEquals(tableDocs, result.getTableDocuments());
 		assertEquals(columnDocs, result.getColumnDocuments());
@@ -79,7 +78,7 @@ class LegacySchemaLinkerTest {
         when(schemaService.getColumnDocumentsByTableName(DATASOURCE_ID, Collections.emptyList()))
                 .thenReturn(Collections.emptyList());
 
-        LinkedSchema result = linker.link(request(null));
+        LinkedSchema result = linker.link(request());
 
         assertTrue(result.getTableDocuments().isEmpty());
         assertTrue(result.getColumnDocuments().isEmpty());
@@ -96,7 +95,7 @@ class LegacySchemaLinkerTest {
 		when(schemaService.getColumnDocumentsByTableName(DATASOURCE_ID, Collections.singletonList("users")))
 			.thenReturn(Collections.emptyList());
 
-		LinkedSchema result = linker.link(request(null));
+		LinkedSchema result = linker.link(request());
 
 		// The nameless document is still returned as a table document (unchanged
 		// behaviour)
@@ -106,44 +105,14 @@ class LegacySchemaLinkerTest {
 	}
 
 	@Test
-    void link_ignoresExpandedQueries() {
-        // Locks current behaviour; S3 (multi-route recall) will start using expanded
-        // queries, and this test will change then.
-        when(schemaService.getTableDocumentsByDatasource(DATASOURCE_ID, QUERY)).thenReturn(Collections.emptyList());
-        when(schemaService.getColumnDocumentsByTableName(DATASOURCE_ID, Collections.emptyList()))
-                .thenReturn(Collections.emptyList());
-
-        linker.link(request(Arrays.asList("6月订单总额", "六月销售额")));
-
-        verify(schemaService, times(1)).getTableDocumentsByDatasource(DATASOURCE_ID, QUERY);
-        verify(schemaService).getColumnDocumentsByTableName(DATASOURCE_ID, Collections.emptyList());
-        verifyNoMoreInteractions(schemaService);
-    }
-
-	@Test
 	void request_blankCanonicalQuery_isRejected() {
 		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
 				() -> SchemaLinkRequest.builder().datasourceId(DATASOURCE_ID).canonicalQuery("  ").build());
 		assertEquals("canonicalQuery must not be blank", ex.getMessage());
 	}
 
-	@Test
-	void request_nullExpandedQueries_becomesEmptyList() {
-		SchemaLinkRequest request = SchemaLinkRequest.builder()
-			.datasourceId(DATASOURCE_ID)
-			.canonicalQuery(QUERY)
-			.build();
-
-		assertTrue(request.getExpandedQueries().isEmpty());
-	}
-
-	private static SchemaLinkRequest request(List<String> expandedQueries) {
-		return SchemaLinkRequest.builder()
-			.datasourceId(DATASOURCE_ID)
-			.agentId("1")
-			.canonicalQuery(QUERY)
-			.expandedQueries(expandedQueries)
-			.build();
+	private static SchemaLinkRequest request() {
+		return SchemaLinkRequest.builder().datasourceId(DATASOURCE_ID).agentId("1").canonicalQuery(QUERY).build();
 	}
 
 	private static Document tableDocument(String tableName) {

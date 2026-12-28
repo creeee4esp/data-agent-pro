@@ -71,7 +71,6 @@ class FollowUpRouteGraphTest {
 		};
 		QueryEnhanceOutputDTO enhanced = new QueryEnhanceOutputDTO();
 		enhanced.setCanonicalQuery("统计 2025 年华东地区各月销售额");
-		enhanced.setExpandedQueries(List.of("q"));
 		FollowUpDecision decision = new FollowUpDecision();
 		decision.setExecuted(executed);
 		DataAgentProperties properties = new DataAgentProperties();

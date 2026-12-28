@@ -18,11 +18,6 @@ package com.alibaba.cloud.ai.dataagent.service.schemalink;
 import lombok.Builder;
 import lombok.Getter;
 import org.springframework.util.Assert;
-import org.springframework.util.CollectionUtils;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 
 /**
  * 召回的输入
@@ -36,21 +31,16 @@ public final class SchemaLinkRequest {
 
 	private final String canonicalQuery;
 
-	private final List<String> expandedQueries;
-
 	// 召回的Business evidence
 	private final String evidence;
 
 	@Builder
-	public SchemaLinkRequest(Integer datasourceId, String agentId, String canonicalQuery, List<String> expandedQueries,
-			String evidence) {
+	public SchemaLinkRequest(Integer datasourceId, String agentId, String canonicalQuery, String evidence) {
 		Assert.notNull(datasourceId, "datasourceId must not be null");
 		Assert.hasText(canonicalQuery, "canonicalQuery must not be blank");
 		this.datasourceId = datasourceId;
 		this.agentId = agentId;
 		this.canonicalQuery = canonicalQuery;
-		this.expandedQueries = CollectionUtils.isEmpty(expandedQueries) ? Collections.emptyList()
-				: Collections.unmodifiableList(new ArrayList<>(expandedQueries));
 		this.evidence = evidence;
 	}
 

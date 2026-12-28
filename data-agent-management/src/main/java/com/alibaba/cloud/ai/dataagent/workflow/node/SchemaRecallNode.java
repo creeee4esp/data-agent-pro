@@ -103,7 +103,6 @@ public class SchemaRecallNode implements NodeAction {
 			.datasourceId(datasourceId)
 			.agentId(agentId)
 			.canonicalQuery(input)
-			.expandedQueries(queryEnhanceOutputDTO.getExpandedQueries())
 			.build();
 		LinkedSchema linked = schemaLinker.link(linkRequest);
 		List<Document> tableDocuments = linked.getTableDocuments();

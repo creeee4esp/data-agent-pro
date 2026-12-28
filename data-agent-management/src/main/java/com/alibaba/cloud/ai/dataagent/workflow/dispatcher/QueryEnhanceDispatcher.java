@@ -44,15 +44,12 @@ public class QueryEnhanceDispatcher implements EdgeAction {
 			return END;
 		}
 
-		// 检查各个字段是否为空
+		// 检查规范化查询是否为空
 		boolean isCanonicalQueryEmpty = queryProcessOutput.getCanonicalQuery() == null
 				|| queryProcessOutput.getCanonicalQuery().trim().isEmpty();
-		boolean isExpandedQueriesEmpty = queryProcessOutput.getExpandedQueries() == null
-				|| queryProcessOutput.getExpandedQueries().isEmpty();
 
-		if (isCanonicalQueryEmpty || isExpandedQueriesEmpty) {
-			log.warn("Query process output contains empty fields - canonicalQuery: {}, expandedQueries: {}",
-					isCanonicalQueryEmpty, isExpandedQueriesEmpty);
+		if (isCanonicalQueryEmpty) {
+			log.warn("Query process output has an empty canonicalQuery, ending conversation");
 			return END;
 		}
 		else if (TurnReuseDispatcher.isReuse(state)) {

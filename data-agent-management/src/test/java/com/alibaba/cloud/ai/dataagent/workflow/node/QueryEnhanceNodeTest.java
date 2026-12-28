@@ -89,7 +89,6 @@ class QueryEnhanceNodeTest {
 		QueryEnhanceOutputDTO output = output(execution);
 
 		assertEquals("查询所有用户信息", output.getCanonicalQuery());
-		assertEquals(List.of("查询用户"), output.getExpandedQueries());
 		verify(llmService).callUser(anyString());
 	}
 

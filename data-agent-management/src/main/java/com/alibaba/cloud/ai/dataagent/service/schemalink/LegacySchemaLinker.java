@@ -25,8 +25,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * 原有召回逻辑的包装，行为与改造前完全一致：用 canonicalQuery 对表文档做向量检索，再取这些表的全部列文档。 expandedQueries 和 evidence
- * 不参与召回。
+ * 原有召回逻辑的包装，行为与改造前完全一致：用 canonicalQuery 对表文档做向量检索，再取这些表的全部列文档。evidence 不参与召回。
  * <p>
  * 默认实现：{@value SchemaLinkingMode#PROPERTY} 未配置或配置为 {@value #NAME} 时注册。
  */

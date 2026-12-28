@@ -21,8 +21,6 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
@@ -53,18 +51,6 @@ class QueryEnhanceDispatcherTest {
 		OverAllState state = new OverAllState();
 		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
 		dto.setCanonicalQuery("");
-		dto.setExpandedQueries(List.of("query"));
-		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto));
-
-		assertEquals(END, dispatcher.apply(state));
-	}
-
-	@Test
-	void apply_emptyExpandedQueries_routesToEnd() throws Exception {
-		OverAllState state = new OverAllState();
-		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
-		dto.setCanonicalQuery("valid query");
-		dto.setExpandedQueries(new ArrayList<>());
 		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto));
 
 		assertEquals(END, dispatcher.apply(state));
@@ -75,7 +61,6 @@ class QueryEnhanceDispatcherTest {
 		OverAllState state = new OverAllState();
 		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
 		dto.setCanonicalQuery(null);
-		dto.setExpandedQueries(List.of("query"));
 		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto));
 
 		assertEquals(END, dispatcher.apply(state));

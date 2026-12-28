@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.dto.prompt;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 import lombok.Data;
@@ -22,9 +23,10 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-// 对应 模板query-enhancement.txt的输出
+// 对应 模板query-enhancement.txt的输出；忽略未知字段：旧的 checkpoint 和模型输出里可能还有 expanded_queries
 @Data
 @NoArgsConstructor
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class QueryEnhanceOutputDTO {
 
 	@JsonProperty("understanding")
@@ -35,11 +37,6 @@ public class QueryEnhanceOutputDTO {
 	@JsonProperty("canonical_query")
 	@JsonPropertyDescription("对用户最终意图的单一、清晰的重写，包含绝对时间和解析后的业务术语")
 	private String canonicalQuery;
-
-	// 基于canonicalQuery的扩展查询
-	@JsonProperty("expanded_queries")
-	@JsonPropertyDescription("基于完整信息的扩展问题表述")
-	private List<String> expandedQueries;
 
 	@JsonProperty("follow_up")
 	@JsonPropertyDescription("相对之前某一轮的变化；多轮历史为(无)时为 null")

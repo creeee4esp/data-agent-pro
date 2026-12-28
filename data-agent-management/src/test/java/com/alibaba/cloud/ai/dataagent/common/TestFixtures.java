@@ -90,7 +90,6 @@ public final class TestFixtures {
 	public static QueryEnhanceOutputDTO createQueryEnhanceDTO(String query) {
 		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
 		dto.setCanonicalQuery(query);
-		dto.setExpandedQueries(List.of(query));
 		return dto;
 	}
 
