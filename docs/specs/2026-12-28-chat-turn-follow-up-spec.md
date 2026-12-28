@@ -1,7 +1,7 @@
 # Spec：问答轮次、轮次产物与多轮追问
 
 - 日期：2026-12-28
-- 状态：待实现
+- 状态：阶段一、三已实现（本地提交 T1～T6），待联调
 - 读者：负责实现的开发者
 - 相关文档：
   - [多轮追问讨论稿](2026-12-23-follow-up-turns-discussion.md)：需求和可选方案。本文确定其中 Q1～Q7 的做法
@@ -331,14 +331,14 @@ SQL_GENERATE 发现复用的表不够 → SCHEMA_RECALL（兜底，每轮最多�
 
 ### 6.3 问题改写节点的输出扩展
 
-`query-enhancement.txt` 新增变量 `{follow_up_candidates}`。为了不破坏缓存命中，它放在 prompt 末尾的"正式输入"里，紧挨着 `{latest_query}`。`QueryEnhanceOutputDTO` 增加两个字段：
+`query-enhancement.txt` 新增变量 `{follow_up_candidates}`。为了不破坏缓存命中，它放在 prompt 末尾的"正式输入"里，紧挨着 `{latest_query}`。`QueryEnhanceOutputDTO` 增加两个字段（模型输出用下划线命名，和 `canonical_query` 一致；写成 FRAME 产物时改成 4.3 里的驼峰命名，并把 `canonical_query` 记为 `resolvedQuery`）：
 
 ```json
 {
   "canonical_query": "统计 2025 年华东地区各月已支付订单的销售额（扣除退款）",
   "expanded_queries": ["..."],
   "frame": {"metrics": ["销售额（扣除退款）"], "dimensions": ["月份"], "filters": ["地区 = 华东"],
-            "timeRange": {"from": "2025-01-01", "to": "2025-12-31"}, "compareTo": null},
+            "time_range": {"from": "2025-01-01", "to": "2025-12-31"}, "compare_to": null},
   "follow_up": {
     "based_on_turn": 1,
     "changes": [{"type": "ADD_FILTER", "value": "地区 = 华东"}],
@@ -358,7 +358,17 @@ prompt 里要写清楚以下几点：
 
 1. 撤销条件（"不看华东了"）属于 `REMOVE_FILTER`；
 2. "为什么……"通常需要往下拆分，属于 `CHANGE_DIMENSION`，不属于追问结果；
-3. 拿不准时，`based_on_turn` 填 null。
+3. 拿不准时，`based_on_turn` 填 null；
+4. 候选里列出的只是那一轮用到的列，同一张表的其他列没有列出，所以只有明显需要别的表时才填 `needs_new_data = true`。
+
+候选在 prompt 里的格式（`FollowUpCandidates.format`）：
+
+```
+第 1 轮问：2025 年各月的销售额是多少？
+  口径：统计 2025 年各月销售额
+  框架：指标 销售额；维度 月份；时间 2025-01-01 至 2025-12-31
+  用表（只列出那一轮用到的列）：trade_order(order_id, pay_amount)；pay_refund(refund_amount)
+```
 
 模型输出的 `based_on_turn` 不在候选里，或者 `changes.type` 取了列表之外的值时，代码按 `based_on_turn = null` 处理。
 
@@ -374,6 +384,12 @@ prompt 里要写清楚以下几点：
 | R-REFINE | 其余情况 | REFINE | 复用（REUSE） |
 
 `changes` 为空、但 `based_on_turn` 不为空时，比如"再算一遍"，也按 R-REFINE 处理。
+
+补充：
+
+- 请求带 `forceNew` 时，不管有没有候选都按 R-NEW 处理，ROUTE 里 `userForced = true`。
+- 没有候选、也不是 `forceNew` 时，不写 `FOLLOW_UP_DECISION`，也不写 ROUTE 产物，`follow_up_type` 保持为空（例如会话的第一轮）。
+- `follow-up.reuse-enabled = false`（影子模式）时，R-REFINE 照常判断和记录（`follow_up_type = REFINE`），但 `executed = FULL`，走完整流程。上线初期可以先用影子模式统计判断的准确率。
 
 `QueryEnhanceDispatcher` 增加一个目标：`FOLLOW_UP_DECISION.executed = REUSE` 时进入 `TURN_REUSE_NODE`，其余情况和现在一样。
 
@@ -398,7 +414,14 @@ prompt 里要写清楚以下几点：
 
 还原成功时，由记录器把这次生成的选表写成本轮的 SCHEMA 产物（规则 5：复制，不引用）。
 
-`planner.txt` 和 `new-sql-generate.txt` 各新增变量 `{follow_up_base}`，放在 prompt 末尾。不是复用的轮次，这个变量为空字符串。写进去的内容是：
+实现补充：
+
+- 按表名重新生成的逻辑在 `SchemaRebuilder`。有任何一张表取不到表文档就算还原失败。逻辑外键只带两端都在这几张表里的。
+- 还原失败的原因还包括：依据的轮次没有 SCHEMA 产物、没有激活的数据源、重新生成时出错。
+- 复用节点不调模型，但会输出一行文字（例如"沿用第 1 轮的 2 张表（trade_order、pay_refund），跳过表召回、选表和可行性评估。"），前端把它显示成"沿用上一轮"节点。所以没有新增 SSE 事件 `FOLLOW_UP_ROUTE`。
+- 成功时 ROUTE 的 `reused` 记沿用了哪些产物（例如 `["SCHEMA", "PLAN", "SQL#1"]`），`skippedNodes` 记跳过的三个节点。
+
+`planner.txt` 和 `new-sql-generate.txt` 各新增变量 `{follow_up_base}`，放在 prompt 末尾。不是复用的轮次，这个变量为空字符串。`PromptHelper.followUpSection` 把 `FOLLOW_UP_BASE` 包成一节 `# 追问：在之前的轮次基础上修改` 和 `<follow_up_base>` 标签。写进去的内容是：
 
 ```
 本轮是在第 1 轮基础上的修改。
@@ -422,6 +445,14 @@ prompt 里要写清楚以下几点：
    - 发出 SSE 事件 `FOLLOW_UP_FALLBACK`。
 4. 每轮最多兜底一次。第二次再出现表不够，按现有逻辑结束。
 
+实现补充：
+
+- 允许输出 `SCHEMA_INSUFFICIENT` 的那句说明由 `SqlGenerateNode` 追加在 `FOLLOW_UP_BASE` 后面，只出现在 SQL 生成的 prompt 里，不出现在规划的 prompt 里。
+- 兜底时 `SQL_GENERATE_OUTPUT` 写标记 `SCHEMA_INSUFFICIENT_MARKER`，`SqlGenerateDispatcher` 看到它就进入 `SCHEMA_RECALL_NODE`。
+- 完整流程会重新规划，所以兜底时还把 `PLAN_CURRENT_STEP` 重置为 1、`SQL_EXECUTE_NODE_OUTPUT` 清空。
+- 没有新增 SSE 事件 `FOLLOW_UP_FALLBACK`：SQL 生成节点输出"沿用的表不够，改为完整分析。"，之后页面上会出现表召回等节点。
+- "每轮最多一次"靠清空 `FOLLOW_UP_BASE` 实现：没有它时，`SCHEMA_INSUFFICIENT` 的输出不做特殊处理。
+
 ### 6.7 前端
 
 - 新增 SSE 事件 `FOLLOW_UP_ROUTE`，内容是：依据第几轮、复用了哪些表、跳过了哪些节点。在 `TURN_REUSE_NODE` 还原成功后发出。
@@ -429,6 +460,11 @@ prompt 里要写清楚以下几点：
 - 回答下方提供"完整重新分析"按钮：用同一个问题、带 `forceNew = true` 发起请求。这会创建一个新轮次，ROUTE 里记 `userForced = true`。
   - 原来那一轮保持 COMPLETED，不作废，历史里两轮都在。
   - "一轮之后紧跟着 userForced" 的情况，可以作为误判的信号做统计。
+
+实现补充（和上面的设想不同的地方）：
+
+- 没有新增 SSE 事件。复用和兜底的提示都是节点输出的文字，见 6.5、6.6。
+- "完整重新分析"按钮显示在消息列表末尾，条件是最后一轮的回答经过了 `TurnReuseNode`，而且之后没有回到 `SchemaRecallNode`（判断在 `app/utils/followUp.ts`）。运行中和暂停时不显示。
 
 ### 6.8 和暂停、回退的配合
 
@@ -464,6 +500,7 @@ prompt 里要写清楚以下几点：
 | `turn.result-max-rows` | 20 | RESULT 产物最多保存几行 |
 | `turn.context-sql-turns` | 3 | 多轮历史里，最近几轮带 SQL |
 | `follow-up.enabled` | true | 阶段三的开关。关闭后候选总是为空，所有问题都走完整流程 |
+| `follow-up.reuse-enabled` | true | 关闭后是影子模式：照常判断和记录路线，但 R-REFINE 也走完整流程 |
 | `follow-up.candidate-turns` | 5 | 追问候选最多几轮 |
 | `follow-up.max-age` | 24h | 超过这个时间的轮次不作为候选 |
 
@@ -475,8 +512,10 @@ prompt 里要写清楚以下几点：
 |---|---|---|---|
 | `TURN_ID` | 状态 key | `handleNewProcess` | 产物记录器 |
 | `FOLLOW_UP_CANDIDATES` | 状态 key | `handleNewProcess` | `QUERY_ENHANCE_NODE` |
+| `FOLLOW_UP_FORCED` | 状态 key | `handleNewProcess`（请求的 `forceNew`） | `QUERY_ENHANCE_NODE` |
 | `FOLLOW_UP_DECISION` | 状态 key | `QUERY_ENHANCE_NODE`；`TURN_REUSE_NODE` 和兜底时会更新 | `QueryEnhanceDispatcher`、`TurnReuseDispatcher`、`SqlGenerateDispatcher` |
 | `FOLLOW_UP_BASE` | 状态 key | `TURN_REUSE_NODE`；兜底时清空 | `PLANNER_NODE`、`SQL_GENERATE_NODE` |
+| `SCHEMA_INSUFFICIENT_MARKER` | `SQL_GENERATE_OUTPUT` 的取值 | `SQL_GENERATE_NODE` 兜底时 | `SqlGenerateDispatcher`、产物记录器 |
 | `TURN_REUSE_NODE` | 节点 | — | — |
 
 所有 key 都用 `KeyStrategy.REPLACE`，并在 `NodeIoRegistry` 里登记，这样 Langfuse 的节点输入输出里能看到它们。
@@ -493,7 +532,7 @@ prompt 里要写清楚以下几点：
 6. 闲聊和判断为无法回答时，`FINAL_ANSWER` 由哪个节点写入，记录器能否在那个节点执行完时读到。
 7. 有没有可用的"知识或数据源更新时间"，用来替代 6.2 里的 `max-age`。
 8. Spring AI JDBC 聊天记忆的表名和列名，以及除了 `MultiTurnContextManager`、`ContextSummaryService`、`MessageWindowChatMemory` 这个 bean 之外，还有没有别的地方在读写它。
-9. 复用时怎么按表名取回这几张表的表文档和列文档（6.5）。agentic linker 的 `describe_tables` 工具做的是同一件事，优先复用它的取法。
+9. ~~复用时怎么按表名取回这几张表的表文档和列文档（6.5）~~（已确认：`SchemaService.getTableDocuments` 和 `getColumnDocumentsByTableName`，见 `SchemaRebuilder`）。
 
 ## 10. 默认决定
 
