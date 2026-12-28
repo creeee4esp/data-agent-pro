@@ -1,142 +1,177 @@
 # Spec：回答评分（1～5 星）并同步到 Langfuse
 
-- 日期：2026-12-21
-- 读者：负责实现的 AI 编程助手
+- 日期：2026-12-21，2026-12-28 按问答轮次重写
+- 状态：待实现
+- 读者：负责实现的开发者
+- 相关文档：[问答轮次与多轮追问](2026-12-28-chat-turn-follow-up-spec.md)（本文依赖其中的 `chat_turn`）。本文替代 [问答轮次与评分讨论稿](2026-12-28-chat-turn-and-feedback-discussion.md) 第 4、5 节
 
 ## 1. 目标
 
-每次回答**正常结束**后，前端在这条回答下面显示一个 1～5 星的打分框。用户可以打分，也可以关掉不打。评分存进 MySQL，同时写到 Langfuse，挂在这次回答的 trace 上，在 Langfuse 里能按分数筛选和统计。
+用户可以给每一轮问答的回答打 1～5 星。评分挂在**问答轮次**（`chat_turn`）上，存进 MySQL，同时写到 Langfuse，挂在这一轮最终那段执行的 trace 上，在 Langfuse 里能按分数筛选和统计。
 
-## 2. 需求（用户已确认）
+## 2. 需求
 
 | 编号 | 需求 |
 |---|---|
-| R1 | 回答正常结束后，在**最新一条**回答下方显示 1～5 星打分框，带关闭按钮 |
-| R2 | 只能给最新一次回答打分。用户发出新问题、关闭打分框、刷新页面或切换会话之后，旧回答的打分框不再显示，也不再记录 |
-| R3 | 关闭打分框或不打分：不产生任何记录 |
-| R4 | 评分在 Langfuse 里可见，能按分数筛选（比如只看 1～2 星的 trace） |
-| R5 | MySQL 是权威数据源，Langfuse 里的是分析用副本。两边用 `trace_id` 关联，MySQL **不存**完整 trace |
+| R1 | 会话里最新一轮正常完成后，在它的回答下方显示 1～5 星打分框，带关闭按钮 |
+| R2 | 只能给会话里**最新的、已完成**的一轮打分。用户发出新问题之后，旧的一轮不能再打分或改分 |
+| R3 | 能改分。打分后打分框收起，只显示已选的星级；点击可以展开重新打分 |
+| R4 | 刷新页面、切换会话回来后，最新一轮仍然可以打分，已打的分照常显示 |
+| R5 | 关闭打分框或不打分：不产生任何记录 |
+| R6 | 评分在 Langfuse 里可见，能按分数筛选（比如只看 1～2 星的 trace） |
+| R7 | MySQL 是权威数据源，Langfuse 里的是分析用副本。Langfuse 关闭或同步失败时，评分照常保存 |
+| R8 | 评分**不进多轮上下文**：模型暂时看不到之前回答的评分 |
 
-"正常结束"指图执行完成并发出 `complete` 事件，不代表回答一定正确。以下情况**不显示**打分框：出错（`error` 事件）、用户取消或断开连接、停下来等待人工审核。人工审核之后恢复执行并正常结束的那一段，可以打分，评分挂在恢复那一段的 trace 上（`graph-feedback`）。
+"正常完成"指轮次状态是 COMPLETED（见轮次 spec 5.1）。出错、取消、过期、暂停中、等待审批的轮次都不能打分。暂停、审批、回退都属于同一轮，最终正常完成后才能打分。
 
-## 3. 默认决定（用户还没确认；实现前先问，用户没意见就按这里做）
+## 3. 数据模型
 
-| 编号 | 问题 | 默认做法 |
-|---|---|---|
-| D1 | 打完分能不能改 | 能。同一条回答再提交一次就覆盖，MySQL 按 `trace_id` 更新，Langfuse 用固定的 score id 覆盖。界面上打分后显示已选的星级，可以重新选 |
-| D2 | 要不要附带评论 | 不要，只有星星 |
-| D3 | Langfuse 关闭时 | 不显示打分框。这时没有 trace，traceId 为空，评分无法和 Langfuse 关联（见 4.4） |
-| D4 | 关联到 `chat_message` | 本期先不做，`message_id` 列允许为空，不回填 |
-
-## 4. 设计
-
-### 4.1 数据流
-
-```
-图执行正常结束（GraphServiceImpl.handleStreamComplete，不在等待人工审核）
-  → SSE complete 事件里带上本次根 span 的 traceId
-  → 后端记录：conversation（会话）的"最新可评分 traceId"
-前端收到 complete 事件 → 在最新一条回答下面显示打分框（记住 traceId）
-用户点了 N 星 → POST /api/feedback {sessionId, traceId, score}
-后端：
-  1. 校验 score ∈ [1,5]
-  2. 校验 traceId 是这个会话当前"最新可评分 traceId"，否则返回 409
-  3. 写 MySQL chat_feedback（按 trace_id upsert）        ← 必须成功，失败返回 500
-  4. 写 Langfuse score（name=user_rating，NUMERIC，value=N）← 尽力而为，失败只记 warn 日志
-  5. 写成功后把 langfuse_synced 置为 1
-```
-
-### 4.2 MySQL 表
-
-在 `data-agent-management/src/main/resources/sql/schema.sql` 末尾追加。同时在 `sql/h2/schema-h2.sql` 里加一份 H2 兼容的版本：H2 不支持 `ON UPDATE CURRENT_TIMESTAMP` 和表、列上的 `COMMENT`，参考这个文件里其他表的写法。
+### 3.1 chat_feedback
 
 ```sql
 CREATE TABLE IF NOT EXISTS chat_feedback (
-  id                 BIGINT      NOT NULL AUTO_INCREMENT,
-  session_id         VARCHAR(36) NOT NULL COMMENT '会话 ID（chat_session.id）',
-  agent_id           INT         NOT NULL COMMENT '智能体 ID，冗余存一份，方便按智能体统计',
-  message_id         BIGINT               COMMENT '被打分的回答（chat_message.id），本期不回填',
-  trace_id           VARCHAR(32) NOT NULL COMMENT 'Langfuse trace ID（32 位十六进制）',
-  score              TINYINT     NOT NULL COMMENT '1～5 星',
-  langfuse_synced    TINYINT     NOT NULL DEFAULT 0 COMMENT '是否已写入 Langfuse：0 否，1 是',
-  create_time        TIMESTAMP   DEFAULT CURRENT_TIMESTAMP COMMENT '首次打分时间',
-  update_time        TIMESTAMP   DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后修改时间',
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  turn_id VARCHAR(36) NOT NULL COMMENT '轮次ID（chat_turn.id）',
+  trace_id VARCHAR(32) DEFAULT NULL COMMENT '这一轮最终那段执行的 Langfuse trace，从 chat_turn.trace_id 复制；Langfuse 关闭时为空',
+  score TINYINT NOT NULL COMMENT '1～5 星',
+  version INT NOT NULL DEFAULT 1 COMMENT '每次改分加 1，用于判断同步的是不是最新的分',
+  langfuse_synced TINYINT NOT NULL DEFAULT 0 COMMENT '当前版本是否已写入 Langfuse：0 否，1 是',
+  create_time DATETIME(3) NOT NULL COMMENT '首次打分时间，由 Java 传入',
+  update_time DATETIME(3) NOT NULL COMMENT '最后改分时间，由 Java 传入',
   PRIMARY KEY (id),
-  UNIQUE KEY uk_trace_id (trace_id),
-  INDEX idx_session_id (session_id),
-  INDEX idx_agent_score (agent_id, score),
-  INDEX idx_create_time (create_time),
-  FOREIGN KEY (session_id) REFERENCES chat_session(id) ON DELETE CASCADE
-) ENGINE = InnoDB COMMENT = '用户对回答的评分';
+  UNIQUE KEY uk_feedback_turn (turn_id),
+  KEY idx_feedback_score (score),
+  KEY idx_feedback_update_time (update_time),
+  CONSTRAINT fk_feedback_turn FOREIGN KEY (turn_id) REFERENCES chat_turn (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户对一轮回答的评分';
 ```
 
-已有的元数据库（默认 `saa_data_agent`）要手动执行一次建表语句（`spring.sql.init.mode` 默认是 `never`）。执行前先告诉需求方。
+- 一轮最多一条评分（当前是单用户会话）。不打分没有记录。
+- 会话、智能体、问题都通过 `turn_id` 关联 `chat_turn` 查询，不冗余存储。
+- `trace_id` 由后端从 `chat_turn.trace_id` 复制，不接受客户端传入。
+- 时间列不设数据库默认值，由 Java 传入，和 `chat_turn` 等表的约定一致。实际建表语句以 `schema.sql`、`schema-h2.sql`（H2 用 `TIMESTAMP(3)`，不写 COMMENT）和升级脚本为准。
+- 已部署的 MySQL 用升级脚本 `sql/upgrade/2026-12-28-chat-feedback.sql`，在 `2026-12-28-chat-turn.sql` 之后执行一次。
 
-### 4.3 后端改动
+### 3.2 评分不是轮次产物
 
-| 位置 | 改动 |
+评分不写进 `chat_turn_artifact`，`TurnHistory`、`MultiTurnContextManager`、`ContextSummaryService` 都不读 `chat_feedback`。所以多轮历史的卡片和摘要里都没有评分（R8）。以后要让模型参考评分时，再单独设计。
+
+## 4. 后端
+
+### 4.1 接口
+
+放进现有的 `ChatController`（`/api`）。
+
+**打分或改分**：`POST /api/sessions/{sessionId}/turns/{turnId}/feedback`，请求体 `{"score": 4}`
+
+| 状态码 | 含义 |
 |---|---|
-| `vo/GraphNodeResponse.java` | 加字段 `traceId`（可空）；`complete(agentId, threadId)` 加一个带 traceId 的重载，或者改成 builder |
-| `service/graph/GraphServiceImpl.java` `handleStreamComplete` | 不在等待人工审核时：从 `context.getSpan()` 取 `getSpanContext().getTraceId()`（span 有效时才取；Langfuse 关闭时 span 无效，traceId 为空），放进 complete 事件，并登记为这个会话的"最新可评分 traceId"。等待人工审核、出错、取消时，**清除**这个会话的最新可评分 traceId |
-| 新：`service/feedback/` 下的服务 | "最新可评分 traceId"的登记和查询：按 conversationId 存在内存的 `ConcurrentHashMap` 里，只需要单实例，重启后丢失可以接受，这时旧回答不能再打分，符合 R2；评分的校验、写库、写 Langfuse |
-| 新：`entity/ChatFeedback`、`mapper/ChatFeedbackMapper` | 照现有 MyBatis 写法（参考 `ChatMessage`、`ChatContextSummaryMapper`）。upsert 用 `INSERT ... ON DUPLICATE KEY UPDATE score = VALUES(score), langfuse_synced = 0`；H2 测试用的写法要能在 H2 的 MySQL 模式下运行，不行就先查后插或更新 |
-| 新：`controller` 里的接口 | `POST /api/feedback`，请求 `{sessionId, traceId, score}`，可以放进现有的 `ChatController`（`@RequestMapping("/api")`）。返回：200（含 score）/ 400（参数错误）/ 409（不是最新的可评分回答）/ 500（写库失败） |
-| Langfuse 写入 | 新建一个小客户端：`POST {host}/api/public/scores`，Basic 认证（public-key:secret-key，复用 `OpenTelemetryConfig` 里的配置），请求体 `{"id": "<traceId>-user_rating", "traceId": "...", "name": "user_rating", "value": N, "dataType": "NUMERIC"}`。`langfuse.enabled=false` 时跳过。超时 5 秒；失败只记 warn，日志里不打印 key |
-| `agent_id` 的来源 | 用 `chat_session.agent_id`，按 sessionId 查 |
+| 200 | 保存成功，返回 `{"turnId", "score"}` |
+| 400 | score 不是 1～5 的整数 |
+| 404 | 轮次不存在，或者不属于这个会话 |
+| 409 | 不是会话里最新的一轮，或者这一轮不是 COMPLETED |
+| 500 | 写库失败 |
 
-**要先验证的一点**：Langfuse 对同一个 score `id` 的重复写入是不是覆盖（D1 依赖这一点）。先在开发用的 Langfuse 上用 curl 写两次同一个 id、不同的 value，查 ClickHouse 的 `scores` 表或者看网页确认。如果不是覆盖，告诉用户，再决定是改成"不能改分"，还是接受 Langfuse 里有多条。
+**查询最新一轮的评分状态**：`GET /api/sessions/{sessionId}/feedback/latest`
 
-### 4.4 前端改动（`data-agent-frontend-nuxt`）
+返回 `{"turnId": "...", "ratable": true, "score": 4}`。最新一轮不能打分时 `ratable = false`，没打分时 `score = null`，会话里还没有轮次时 `turnId = null`。
 
-| 位置 | 改动 |
-|---|---|
-| `app/services/graph/index.ts` | `complete` 事件现在没有读取数据：改成解析 `event.data`，拿到 `traceId`，交给 `onComplete` 回调 |
-| `app/stores/chat.ts` | 每个会话只保存一个"待评分"状态 `{traceId, messageKey}`，不持久化。收到带 traceId 的 complete 事件时设置；发出新问题、关闭、提交成功（D1 允许改分，提交后可以保留状态显示已选星级）、切换会话时清除 |
-| `app/components/chat/ChatMessageList.vue`（或者新建 `ChatRatingBar.vue`） | 只在"待评分"那条回答下面渲染 5 颗星和关闭按钮；提交时调用 `POST /api/feedback`；409 时直接隐藏打分框，不报错；其他错误给一个轻提示 |
-| traceId 为空（Langfuse 关闭） | 按 D3 **不显示**打分框。在实现总结里告诉用户：要在 Langfuse 关闭时也能打分，得另外给每次回答生成一个 id |
+### 4.2 打分的判断和写入（`FeedbackService.rate`）
 
-UI 风格跟随现有组件（Vuetify）。文案用中文，比如"这次回答怎么样？"。
+在一个事务里：
 
-### 4.5 Langfuse 一侧
+1. 校验 score ∈ [1, 5]，否则 400。
+2. 锁住会话行（`ChatTurnMapper.lockSession`，和创建轮次用同一把锁，所以"新问题刚发出、旧回答在改分"不会交错）。
+3. 查轮次：不存在或 `session_id` 不对，404。
+4. 查会话里 `turn_no` 最大的轮次（不过滤状态）：不是这一轮，或者这一轮不是 COMPLETED，409。
+   - 不能先过滤已完成的轮次再取最大：新问题正在运行、或者已经失败时，旧回答会重新变得能打分。
+5. 覆盖写，沿用产物表的写法（MySQL 和 H2 一套）：先 `UPDATE … SET score, version = version + 1, langfuse_synced = 0, update_time`；影响 0 行再 `INSERT`（version = 1）；`INSERT` 撞上唯一约束时再 `UPDATE` 一次。`trace_id` 每次都从轮次复制。
 
-- 在 Settings → Scores Configs 里新建 `user_rating`：类型 NUMERIC，范围 1～5。这一步可以用 Langfuse 接口完成（`/api/public/score-configs`），也可以写进 `docs/LANGFUSE_GUIDE.md` 让用户手动配置。做之前先问用户。
-- 在 `docs/LANGFUSE_GUIDE.md` 补一节：在哪里看评分、怎么按 `user_rating` 筛选 trace、看板里怎么加"平均分趋势"。
+事务提交后，把这一轮交给 Langfuse 同步（4.3），不等结果，直接返回 200。
 
-## 5. 测试要求
+**查询**（`FeedbackService.latest`）：取会话里 `turn_no` 最大的轮次；它是 COMPLETED 时 `ratable = true`，再带上已有的评分。
 
-用户要求测试先行：先写测试，再写实现，最后全量测试必须通过。
+### 4.3 同步到 Langfuse
+
+- 用一个**单线程**的执行器，按提交顺序串行同步，避免旧请求晚到覆盖新分。
+- 同步任务执行时重新读这一轮的评分（拿到最新的 score 和 version），而不是用提交时的值。
+- 跳过的情况：Langfuse 关闭（`OpenTelemetryConfig.enabled = false`）、`trace_id` 为空。这时 `langfuse_synced` 保持 0。
+- 写入：`POST {host}/api/public/scores`，Basic 认证（public-key:secret-key，复用 `OpenTelemetryConfig`），请求体：
+
+  ```json
+  {"id": "user_rating-<turnId>", "traceId": "<trace_id>", "name": "user_rating",
+   "value": 4, "dataType": "NUMERIC", "configId": "<user_rating 的 score config id，有就带上>"}
+  ```
+
+  score `id` 按轮次固定，改分时覆盖同一条。超时 5 秒。
+- 成功后 `UPDATE chat_feedback SET langfuse_synced = 1 WHERE turn_id = ? AND version = ?`：期间又改了分，版本对不上就不标，下一个同步任务会处理。
+- 失败只记 warn 日志，日志里不打印 key。补发脚本不在本期范围。
+
+**实现前要先验证**：Langfuse 对同一个 score `id` 的重复写入是不是覆盖（R3 依赖这一点）。在开发用的 Langfuse 上用 curl 写两次同一个 id、不同的 value，看网页或 ClickHouse 的 `scores` 表。如果不是覆盖，先告诉用户再决定做法。
+
+### 4.4 Langfuse 一侧
+
+- 用接口 `POST /api/public/score-configs` 建 `user_rating`：类型 NUMERIC，范围 1～5。建之前先查有没有同名的，避免重复。拿到的 config id 写进配置 `spring.ai.alibaba.data-agent.feedback.langfuse-score-config-id`（可以为空，为空时请求体不带 `configId`）。
+- 在 `docs/LANGFUSE_GUIDE.md` 补一节：在哪里看评分，怎么按 `user_rating` 筛选 trace，怎么和追问路线的 tag（`route:REUSE` 等）一起筛选。
+
+## 5. 前端（`data-agent-frontend-nuxt`）
+
+新建 `app/components/chat/ChatRatingBar.vue`，显示在消息列表末尾、最新一轮回答的下方。
+
+**什么时候显示**
+
+- 进入会话、或者一次运行正常结束后，调用 `GET /feedback/latest`；`ratable = true` 时显示。
+- 运行中、暂停中、等待审批时不显示。
+- 发出新问题时立即隐藏（新一轮开始后，旧的一轮已经不能打分）。
+
+**三种状态**
+
+| 状态 | 显示 | 操作 |
+|---|---|---|
+| 未打分 | "这次回答怎么样？" + 5 颗星 + 关闭按钮 | 点星提交；点关闭隐藏，不发请求 |
+| 已打分（收起） | "已评分" + 已选的星级（只读）+ "修改" | 点"修改"展开 |
+| 展开改分 | 5 颗星，当前星级高亮 + "取消" | 点星提交，成功后收起；点"取消"收起，不改分 |
+
+- 关闭只对当前页面有效。刷新或切换会话回来，最新一轮没打分的话，打分框会再出现（R4）。
+- 提交返回 409 时，直接隐藏打分框，不报错；其他错误给一个轻提示，保持当前状态。
+- 状态放在 `app/stores/chat.ts` 的会话状态里（`{turnId, ratable, score, collapsed, dismissed}`），不持久化。
+- 请求封装放在 `app/services/chat/index.ts`。
+
+UI 风格跟随现有组件（Vuetify），文案用中文。
+
+## 6. 测试
 
 | 层级 | 必须覆盖 |
 |---|---|
-| 评分服务（单元测试） | score 越界返回 400；traceId 不是最新的返回 409；正常写库；同一 traceId 再写是更新不是新增；Langfuse 失败时仍返回成功，`langfuse_synced=0`；Langfuse 关闭时不调用客户端 |
-| 最新可评分 traceId 的登记 | 正常结束时登记；等待人工审核、出错、取消时清除；新的一次正常结束会覆盖旧的；不同会话互不影响 |
-| `GraphServiceImpl` | 正常结束的 complete 事件里带 traceId；Langfuse 关闭时 traceId 为空，不报错 |
-| Langfuse 客户端 | 请求路径、Basic 认证头、请求体字段正确（用本地 HTTP mock，比如 JDK `HttpServer` 或 `MockRestServiceServer`，参考现有测试的写法） |
-| Mapper（集成测试） | 在 H2 上建表、upsert、按 trace_id 查（参考 `ChatContextSummaryMapperIntegrationTest`） |
-| 前端 | 项目里有 vitest 的话，给 store 的状态切换写单元测试；没有的话，在总结里写清楚手动验证的步骤 |
+| `FeedbackService`（单元测试） | score 越界 400；轮次不属于会话 404；不是最新一轮、最新一轮不是 COMPLETED（RUNNING、FAILED、WAITING_REVIEW）409；首次写入；改分后 version + 1、`langfuse_synced` 重置为 0；提交后交给同步 |
+| 同步 | Langfuse 关闭或 `trace_id` 为空时不调用客户端；成功后按 version 标记已同步；版本已变时不标；失败时不抛出、不标记；同步时读的是最新的分 |
+| Langfuse 客户端 | 请求路径、Basic 认证头、请求体字段（用 JDK `HttpServer` 做本地 mock） |
+| Mapper（H2 集成测试） | 建表、首次写入、覆盖写、按轮次查、按 version 标记同步、删除轮次时级联删除 |
+| 查询接口 | 没有轮次、最新一轮不可打分、可打分未打分、已打分四种返回 |
+| 多轮上下文 | `buildContext` 的输出里不出现评分 |
+| 前端（vitest） | 打分框的显示条件和三种状态的切换（抽成 `app/utils/` 里的纯函数测） |
 
-## 6. 验收
+## 7. 验收
 
-1. 全量后端测试通过：`.\mvnw.cmd -B -pl data-agent-management test "-Djacoco.skip=true"`（包括 checkstyle）。
-2. 启动后端和前端，问一个问题：
-   - 回答结束后出现打分框；打 4 星后，MySQL `chat_feedback` 里有一行，`langfuse_synced=1`；
-   - Langfuse 里这条 trace 上有 `user_rating = 4`，在 Tracing 里按 `user_rating` 筛选能找到它；
-   - 再问一个问题，上一条回答的打分框消失；直接调接口给上一条打分返回 409；
-   - 点关闭不打分：MySQL 和 Langfuse 都没有记录。
-3. 用 ClickHouse 核对 Langfuse 里的评分（`scores` 表），方法参考 `docs/LANGFUSE_GUIDE.md` 第 8 节。
+1. 全量后端测试通过（包括 checkstyle），前端 `npm.cmd run test:unit` 通过。
+2. 本地联调：
+   - 问一个问题，回答结束后出现打分框；打 4 星后打分框收起、显示 4 星；MySQL `chat_feedback` 有一行，`langfuse_synced = 1`；Langfuse 里这条 trace 上有 `user_rating = 4`；
+   - 展开改成 2 星：MySQL 是 2 星、`version = 2`；Langfuse 里还是一条评分，值为 2；
+   - 刷新页面：仍显示已评 2 星，可以再改；
+   - 再问一个问题：上一轮的打分框消失；直接调接口给上一轮打分返回 409；
+   - 点关闭不打分：MySQL 和 Langfuse 都没有记录；刷新后打分框再次出现；
+   - 关掉 Langfuse（`enabled = false`）后打分：MySQL 有记录，`langfuse_synced = 0`，接口正常返回；
+   - 打过分的轮次，下一轮的多轮历史（Langfuse 里问题改写节点的输入）里没有评分。
 
-## 7. 约束
+## 8. 约束
 
-- 代码风格：Java 8 语法（项目用 JDK 17 编译，但新代码按 Java 8 写法）；中文注释和 Javadoc；license 头、日志和异常信息用英文；显式 import，不用通配符；测试前运行 `.\mvnw.cmd -B -q -pl data-agent-management spring-javaformat:apply`，之后用 `git restore` 还原它顺带改动的 `KnowledgeRetrievalBenchmarkIT.java`；checkstyle 不允许未使用的 import，文件末尾要有换行。
-- 不要改 `application.yml` 和 `application-local.yml` 里与这次无关的配置；Langfuse 的 key 只在被忽略的 `data-agent-management/config/application-local.yml` 里，不要写进会提交的文件。
-- 提交：只 add 这次改动的具体路径，按“后端 / 前端 / 文档”分开提交；推送前先告诉需求方。不要 force push。
-- 不要停掉开发环境里正在运行的服务（后端、MySQL、Elasticsearch、Langfuse 等）。
-- 改数据库（执行建表语句）、在 Langfuse 里建 score config 之前，先告诉用户并得到同意。
+- 改数据库（执行升级脚本）、在 Langfuse 里建 score config 之前，先告诉用户。
+- Langfuse 的 key 只在被忽略的本地配置里，不要写进会提交的文件。
+- 不要改 `application.yml` 和 `application-local.yml` 里与这次无关的配置。
 
-## 8. 不在本期范围
+## 9. 不在本期范围
 
-- 点赞点踩、评论、原因标签（D2）。
-- 把评分关联到 `chat_message`（D4）。
-- 补发脚本：把 `langfuse_synced=0` 的评分重新推到 Langfuse。表结构已经留了字段，脚本以后再做。
-- 人工审核前后两段 trace 的关联。
-- 多实例部署时"最新可评分 traceId"的共享存储（本期存在内存里）。
+- 点赞点踩、评论、原因标签。
+- 补发 `langfuse_synced = 0` 的评分。表结构已经留了字段。
+- 让模型参考之前回答的评分（R8）。
+- 多用户各自评分（需要把唯一键改成轮次 + 用户）。

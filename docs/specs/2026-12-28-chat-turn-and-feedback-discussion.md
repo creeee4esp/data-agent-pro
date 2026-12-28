@@ -1,7 +1,7 @@
 # 讨论稿：用问答轮次关联回答评分、执行记录与多轮分析
 
 - 日期：2026-12-28
-- 状态：设计建议，尚未实施。本文不替代已有规格，不包含数据库迁移。
+- 状态：设计建议。`chat_turn` 已按[问答轮次 spec](2026-12-28-chat-turn-follow-up-spec.md) 实现；第 4、5 节的评分设计已被[回答评分 spec](2026-12-21-answer-rating-spec.md) 替代，以那份为准。
 - 相关文档：[回答评分](2026-12-21-answer-rating-spec.md) · [暂停与引导](2026-12-22-run-pause-steer-spec.md) · [节点回退](2026-12-22-rewind-router-spec.md) · [多轮追问](2026-12-23-follow-up-turns-discussion.md)
 
 ## 1. 为什么需要一轮问答的标识

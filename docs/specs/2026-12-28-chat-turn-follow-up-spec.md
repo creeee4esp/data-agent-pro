@@ -145,7 +145,7 @@ ALTER TABLE chat_context_summary
 
 ### 4.6 chat_feedback
 
-阶段二按 12-28 讨论稿第 4 节建表，`turn_id` 唯一。本文不展开。
+阶段二按 [回答评分 spec](2026-12-21-answer-rating-spec.md) 建表，`turn_id` 唯一。评分不是轮次产物，不进多轮历史和摘要。
 
 ### 4.7 规则
 
