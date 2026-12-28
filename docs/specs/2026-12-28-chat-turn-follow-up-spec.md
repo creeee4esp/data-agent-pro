@@ -316,13 +316,13 @@ STEERING 不经过记录器，在 `resume` 里收到提示时通过 `TurnService
 卡片生成后不再变化，两次摘要之间多轮上下文只会在末尾追加。所以各节点 prompt 的"正式输入"按"多轮历史 → 当前时间 → Evidence → 最新输入"排列，多轮历史在前，同一会话连续提问时有机会命中 prompt 缓存。
 
 - 历史为空时返回 `"(无)"`。
-- 摘要落后（失败或还没跑完）时，原文最多放 `context-summary.recent-turns + context-summary.batch-turns` 轮，更早的省略，并注明省略了第几轮到第几轮。
+- 摘要落后（失败或还没跑完）时，原文最多放最近 `context-summary.max-raw-turns` 轮，更早的省略，并注明省略了第几轮到第几轮。
 
 ### 5.5 摘要
 
 摘要只提供背景，不承担追问依据，所以不要求结构化，由模型在几条约束里自己选可能重要的信息。
 
-**触发**：一轮正常完成后，摘要之后的已完成轮次超过 `recent-turns + batch-turns`（默认 5 + 5）轮时，异步把最旧的那些轮并入摘要，只留最近 `recent-turns` 轮原文。所以原文在 5 到 10 轮之间：每攒 5 轮做一次摘要，两次摘要之间多轮上下文只追加、不改写。租约、版本号校验、失败不重试都沿用现有机制。覆盖范围记在 `covered_until_turn_no`。
+**触发**：沿用现有机制和配置。一轮正常完成后，摘要之后的已完成轮次超过 `context-summary.max-raw-turns`（默认 15）轮时，异步把最近 `keep-recent-turns`（默认 5）轮之前的那些轮并入摘要（一次最多 `max-batch-turns` 轮）。例如原文攒到 16 轮时，第 1～11 轮并入摘要，留下最近 5 轮原文。所以原文在 5 到 15 轮之间，两次摘要之间多轮上下文只追加、不改写。租约、版本号校验、失败不重试都不变。覆盖范围记在 `covered_until_turn_no`。
 
 **输入**：旧摘要，加上要合并的轮次的卡片（5.4），去掉 SQL 和结果数据行。
 
@@ -545,13 +545,14 @@ prompt 里要写清楚以下几点：
 | 配置 | 默认值 | 说明 |
 |---|---|---|
 | `turn.result-max-rows` | 20 | RESULT 产物最多保存几行 |
-| `context-summary.recent-turns` | 5 | 摘要后保留几轮原文 |
-| `context-summary.batch-turns` | 5 | 原文超过 `recent-turns + batch-turns` 轮时做一次摘要 |
+| `context-summary.max-raw-turns` | 15 | 原文最多几轮；超过时触发摘要 |
+| `context-summary.keep-recent-turns` | 5 | 摘要后保留几轮原文 |
+| `context-summary.max-batch-turns` | 20 | 一次摘要最多合并几轮 |
 | `follow-up.enabled` | true | 阶段三的开关。关闭后不判断路线，所有问题都走完整流程 |
 | `follow-up.reuse-enabled` | true | 关闭后是影子模式：照常判断和记录路线，但 R-REFINE 也走完整流程 |
 | `follow-up.max-age` | 24h | 完成时间超过这个时长的轮次不能复用 |
 
-`context-summary` 的其他配置（开关、租约时长、模型超时）沿用现有的。原来的 `turn.context-sql-turns`、`follow-up.candidate-turns`、`context-summary.max-raw-turns`、`keep-recent-turns`、`max-batch-turns` 删除。
+`context-summary` 的其他配置（开关、租约时长、模型超时）沿用现有的。原来的 `turn.context-sql-turns`、`follow-up.candidate-turns` 删除。
 
 ## 8. 新增的状态 key 和节点
 
@@ -595,7 +596,7 @@ prompt 里要写清楚以下几点：
 | D8 | 新问题到来时还有没结束的轮次 | 结束上一轮，状态改为 CANCELLED（处理方式见 5.1） |
 | D9 | 完整重新分析 | 创建新轮次，带 `forceNew`，ROUTE 里记 `userForced` |
 | D10 | 复用时产物怎么处理 | 复制到本轮，不引用别的轮次 |
-| D11 | 模型能看到哪些轮次 | 两层：摘要 + 最近几轮原文（5～10 轮）。追问可以依据其中任何一轮，能不能复用由代码按轮次索引判断 |
+| D11 | 模型能看到哪些轮次 | 两层：摘要 + 最近几轮原文（原文 `keep-recent-turns`～`max-raw-turns` 轮，默认 5～15）。追问可以依据其中任何一轮，能不能复用由代码按轮次索引判断 |
 | D12 | 兜底次数 | 每轮最多一次 |
 | D13 | 快照过期 | 第一版按 `max-age`（默认 24 小时）判断 |
 | D14 | 原文卡片写什么 | 问、理解、口径、选表、原因、思路、SQL、结果、回复（5.4）。不写逐条计划步骤和分析框架 |
