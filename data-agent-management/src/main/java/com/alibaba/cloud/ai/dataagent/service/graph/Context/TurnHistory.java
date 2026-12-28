@@ -28,7 +28,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,12 +57,12 @@ public class TurnHistory {
 	/** 一个已完成的轮次和它的产物（key 为 "类型#步骤号"，值是解析后的 payload）。 */
 	public record Entry(ChatTurn turn, Map<String, JsonNode> artifacts) {
 
-		JsonNode get(ArtifactKind kind, int stepNo) {
+		public JsonNode get(ArtifactKind kind, int stepNo) {
 			return artifacts.get(kind.name() + "#" + stepNo);
 		}
 
 		/** 某类步骤级产物，按步骤号排序 */
-		Map<Integer, JsonNode> steps(ArtifactKind kind) {
+		public Map<Integer, JsonNode> steps(ArtifactKind kind) {
 			Map<Integer, JsonNode> steps = new TreeMap<>();
 			artifacts.forEach((key, value) -> {
 				String[] parts = key.split("#");
@@ -81,7 +83,23 @@ public class TurnHistory {
 
 	/** 会话里轮次号大于 afterTurnNo 的已完成轮次和它们的产物，按轮次号排序。 */
 	public List<Entry> completedAfter(String sessionId, int afterTurnNo) {
-		List<ChatTurn> turns = turnMapper.selectCompletedAfter(sessionId, afterTurnNo);
+		return withArtifacts(turnMapper.selectCompletedAfter(sessionId, afterTurnNo));
+	}
+
+	/** 可以作为追问依据的轮次和它们的产物（见 {@link ChatTurnMapper#selectRecentReusable}），按轮次号排序。 */
+	public List<Entry> recentReusable(String sessionId, LocalDateTime finishedAfter, int limit) {
+		List<ChatTurn> turns = new ArrayList<>(turnMapper.selectRecentReusable(sessionId, finishedAfter, limit));
+		Collections.reverse(turns);
+		return withArtifacts(turns);
+	}
+
+	/** 指定轮次和它的产物；不存在时返回 null。 */
+	public Entry find(String turnId) {
+		ChatTurn turn = turnMapper.selectById(turnId);
+		return turn == null ? null : withArtifacts(List.of(turn)).get(0);
+	}
+
+	private List<Entry> withArtifacts(List<ChatTurn> turns) {
 		if (turns.isEmpty()) {
 			return List.of();
 		}

@@ -50,4 +50,7 @@ public class GraphRequest {
 	/** 恢复时用户补充的提示，可为空。 */
 	private String steerText;
 
+	/** "完整重新分析"：不判断追问，不复用之前的轮次（spec 6.7） */
+	private boolean forceNew;
+
 }

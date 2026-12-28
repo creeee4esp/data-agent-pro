@@ -19,6 +19,7 @@ import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
 import com.alibaba.cloud.ai.dataagent.enums.TurnStatus;
 import com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService;
 import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
@@ -98,11 +99,14 @@ public class GraphServiceImpl implements GraphService {
 
 	private final SessionTitleService sessionTitleService;
 
+	private final FollowUpCandidates followUpCandidates;
+
 	public GraphServiceImpl(StateGraph stateGraph, CompileConfig compileConfig, BaseCheckpointSaver checkpointSaver,
 			ExecutorService executorService, MultiTurnContextManager multiTurnContextManager,
 			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener,
 			RunControlRegistry runControlRegistry, DataAgentProperties properties, RewindRouter rewindRouter,
-			TurnService turnService, SessionTitleService sessionTitleService) throws GraphStateException {
+			TurnService turnService, SessionTitleService sessionTitleService, FollowUpCandidates followUpCandidates)
+			throws GraphStateException {
 		this.compiledGraph = stateGraph.compile(compileConfig);
 		this.checkpointSaver = checkpointSaver;
 		this.executor = executorService;
@@ -114,6 +118,7 @@ public class GraphServiceImpl implements GraphService {
 		this.rewindRouter = rewindRouter;
 		this.turnService = turnService;
 		this.sessionTitleService = sessionTitleService;
+		this.followUpCandidates = followUpCandidates;
 	}
 
 	@Override
@@ -272,9 +277,17 @@ public class GraphServiceImpl implements GraphService {
 		});
 
 		String multiTurnContext = multiTurnContextManager.buildContext(conversationId);
-		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(
-				Map.of(IS_ONLY_NL2SQL, nl2sqlOnly, INPUT_KEY, query, AGENT_ID, agentId, HUMAN_REVIEW_ENABLED,
-						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext, TURN_ID, turn.getId()),
+		// 追问候选在本轮开始时定下来：之后的恢复、回退都沿用同一组候选
+		Map<String, Object> inputs = new HashMap<>();
+		inputs.put(IS_ONLY_NL2SQL, nl2sqlOnly);
+		inputs.put(INPUT_KEY, query);
+		inputs.put(AGENT_ID, agentId);
+		inputs.put(HUMAN_REVIEW_ENABLED, humanReviewEnabled);
+		inputs.put(MULTI_TURN_CONTEXT, multiTurnContext);
+		inputs.put(TURN_ID, turn.getId());
+		inputs.put(FOLLOW_UP_CANDIDATES, followUpCandidates.build(conversationId, graphRequest.isForceNew()));
+		inputs.put(FOLLOW_UP_FORCED, graphRequest.isForceNew());
+		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(inputs,
 				RunnableConfig.builder().threadId(threadId).build());
 		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
 	}

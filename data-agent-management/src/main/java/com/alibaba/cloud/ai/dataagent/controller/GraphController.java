@@ -62,7 +62,8 @@ public class GraphController {
 			@RequestParam(value = "rejectedPlan", required = false) boolean rejectedPlan,
 			@RequestParam(value = "nl2sqlOnly", required = false) boolean nl2sqlOnly,
 			@RequestParam(value = "resume", required = false) boolean resume,
-			@RequestParam(value = "steerText", required = false) String steerText, ServerHttpResponse response) {
+			@RequestParam(value = "steerText", required = false) String steerText,
+			@RequestParam(value = "forceNew", required = false) boolean forceNew, ServerHttpResponse response) {
 		// Set SSE-related HTTP headers
 		response.getHeaders().add("Cache-Control", "no-cache");
 		response.getHeaders().add("Connection", "keep-alive");
@@ -81,6 +82,7 @@ public class GraphController {
 			.nl2sqlOnly(nl2sqlOnly)
 			.resume(resume)
 			.steerText(steerText)
+			.forceNew(forceNew)
 			.build();
 		graphService.graphStreamProcess(sink, request);
 

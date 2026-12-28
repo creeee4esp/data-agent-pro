@@ -71,7 +71,7 @@ class GraphControllerTest {
 		stubResponseHeaders();
 
 		graphController.streamSearch("agent-1", "conversation-1", "thread-1", "q", false, null, false, false, true,
-				"扣掉退款", serverHttpResponse);
+				"扣掉退款", false, serverHttpResponse);
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
 		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
@@ -113,7 +113,7 @@ class GraphControllerTest {
 
 		StepVerifier
 			.create(graphController.streamSearch("agent-1", "conversation-1", "thread-1", "show me sales data", false,
-					null, false, false, false, null, serverHttpResponse))
+					null, false, false, false, null, false, serverHttpResponse))
 			.verifyComplete();
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
@@ -135,7 +135,7 @@ class GraphControllerTest {
 		stubResponseHeaders();
 
 		graphController.streamSearch("agent-1", "conversation-2", "thread-2", "approve this plan", true, "looks good",
-				false, false, false, null, serverHttpResponse);
+				false, false, false, null, false, serverHttpResponse);
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
 		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
@@ -151,7 +151,7 @@ class GraphControllerTest {
 		stubResponseHeaders();
 
 		graphController.streamSearch("agent-1", "conversation-3", null, "SELECT query", false, null, false, true, false,
-				null, serverHttpResponse);
+				null, false, serverHttpResponse);
 
 		ArgumentCaptor<GraphRequest> requestCaptor = ArgumentCaptor.forClass(GraphRequest.class);
 		verify(graphService).graphStreamProcess(any(Sinks.Many.class), requestCaptor.capture());
@@ -180,7 +180,7 @@ class GraphControllerTest {
 
 		GraphNodeResponse response = graphController
 			.streamSearch("agent-1", "conversation-1", null, "review the plan", true, null, false, false, false, null,
-					serverHttpResponse)
+					false, serverHttpResponse)
 			.map(ServerSentEvent::data)
 			.blockFirst(Duration.ofSeconds(1));
 
@@ -198,7 +198,7 @@ class GraphControllerTest {
 
 		StepVerifier
 			.create(graphController.streamSearch("agent-1", "conversation-1", "thread-9", "q", false, null, false,
-					false, false, null, serverHttpResponse))
+					false, false, null, false, serverHttpResponse))
 			.thenCancel()
 			.verify(Duration.ofSeconds(2));
 

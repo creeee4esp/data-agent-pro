@@ -127,6 +127,29 @@ public class DataAgentProperties {
 
 	}
 
+	/** 多轮追问，前缀 spring.ai.alibaba.data-agent.follow-up（spec 第 6、7 节） */
+	private FollowUp followUp = new FollowUp();
+
+	@Getter
+	@Setter
+	public static class FollowUp {
+
+		/** 总开关。关闭后追问候选总是为空，所有问题都走完整流程 */
+		private boolean enabled = true;
+
+		/**
+		 * 判断为"在上一轮基础上修改"时是否真的复用上一轮的选表。关闭时只判断和记录路线（影子模式），照常走完整流程
+		 */
+		private boolean reuseEnabled = true;
+
+		/** 追问候选最多几轮 */
+		private int candidateTurns = 5;
+
+		/** 完成时间超过这个时长的轮次不作为候选 */
+		private Duration maxAge = Duration.ofHours(24);
+
+	}
+
 	@Getter
 	@Setter
 	public static class Llm {

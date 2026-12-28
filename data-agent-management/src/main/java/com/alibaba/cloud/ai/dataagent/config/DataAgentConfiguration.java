@@ -212,6 +212,10 @@ public class DataAgentConfiguration implements DisposableBean {
 			keyStrategyHashMap.put(HUMAN_FEEDBACK_DATA, KeyStrategy.REPLACE);
 			// 运行中暂停后用户补充的提示（整列表写回，见 GraphServiceImpl.handleResume）
 			keyStrategyHashMap.put(USER_STEERING, KeyStrategy.REPLACE);
+			// 多轮追问（spec 第 8 节）：候选和 forceNew 在开始时写入，路线由问题改写节点写入
+			keyStrategyHashMap.put(FOLLOW_UP_CANDIDATES, KeyStrategy.REPLACE);
+			keyStrategyHashMap.put(FOLLOW_UP_FORCED, KeyStrategy.REPLACE);
+			keyStrategyHashMap.put(FOLLOW_UP_DECISION, KeyStrategy.REPLACE);
 			// Final result
 			keyStrategyHashMap.put(RESULT, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FINAL_ANSWER, KeyStrategy.REPLACE);

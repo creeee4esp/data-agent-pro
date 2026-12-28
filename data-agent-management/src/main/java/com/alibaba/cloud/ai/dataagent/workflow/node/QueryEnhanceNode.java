@@ -23,6 +23,10 @@ import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpRouter;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +34,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
+import java.util.List;
 import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
@@ -46,6 +51,8 @@ public class QueryEnhanceNode implements NodeAction {
 
 	private final JsonParseUtil jsonParseUtil;
 
+	private final DataAgentProperties properties;
+
 	@Override
 	public Map<String, Object> apply(OverAllState state) throws Exception {
 
@@ -55,11 +62,12 @@ public class QueryEnhanceNode implements NodeAction {
 
 		String evidence = StateUtil.getStringValue(state, EVIDENCE);
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
+		List<Map<String, Object>> candidates = candidates(state);
+		boolean forced = StateUtil.getObjectValue(state, FOLLOW_UP_FORCED, Boolean.class, false);
 
 		// 构建查询处理提示
-		String prompt = PromptHelper.appendSteering(
-				PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence),
-				StateUtil.getSteeringTexts(state));
+		String prompt = PromptHelper.appendSteering(PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence,
+				FollowUpCandidates.format(candidates)), StateUtil.getSteeringTexts(state));
 		log.debug("Built query enhance prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行查询处理
@@ -71,12 +79,13 @@ public class QueryEnhanceNode implements NodeAction {
 						ChatResponseUtil.createPureResponse(TextType.JSON.getStartSign())),
 				Flux.just(ChatResponseUtil.createPureResponse(TextType.JSON.getEndSign()),
 						ChatResponseUtil.createResponse("\n问题增强完成！")),
-				this::handleQueryEnhance);
+				output -> handleQueryEnhance(output, candidates, forced));
 
 		return Map.of(QUERY_ENHANCE_NODE_OUTPUT, generator);
 	}
 
-	private Map<String, Object> handleQueryEnhance(String llmOutput) {
+	private Map<String, Object> handleQueryEnhance(String llmOutput, List<Map<String, Object>> candidates,
+			boolean forced) {
 		// 获取处理结果
 		String enhanceResult = MarkdownParserUtil.extractRawText(llmOutput.trim());
 		log.debug("Query enhance result: {}", enhanceResult);
@@ -93,8 +102,22 @@ public class QueryEnhanceNode implements NodeAction {
 
 		if (queryEnhanceOutputDTO == null)
 			return Map.of();
+		// 路线由代码规则决定（spec 6.4）；没有候选、也不是 forceNew 时不记录路线
+		FollowUpDecision decision = FollowUpRouter.decide(queryEnhanceOutputDTO.getFollowUp(), candidates, forced,
+				properties.getFollowUp().isReuseEnabled());
+		if (decision != null) {
+			log.info("Follow-up route: rule={}, type={}, basedOnTurn={}, executed={}", decision.getRule(),
+					decision.getType(), decision.getBasedOnTurn(), decision.getExecuted());
+			return Map.of(QUERY_ENHANCE_NODE_OUTPUT, queryEnhanceOutputDTO, FOLLOW_UP_DECISION, decision);
+		}
 		// 返回处理结果
 		return Map.of(QUERY_ENHANCE_NODE_OUTPUT, queryEnhanceOutputDTO);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> candidates(OverAllState state) {
+		Object value = state.value(FOLLOW_UP_CANDIDATES).orElse(null);
+		return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
 	}
 
 }

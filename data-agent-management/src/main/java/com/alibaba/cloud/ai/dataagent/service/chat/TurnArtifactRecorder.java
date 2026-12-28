@@ -17,10 +17,12 @@ package com.alibaba.cloud.ai.dataagent.service.chat;
 
 import com.alibaba.cloud.ai.dataagent.dto.planner.ExecutionStep;
 import com.alibaba.cloud.ai.dataagent.dto.planner.Plan;
+import com.alibaba.cloud.ai.dataagent.dto.prompt.QueryEnhanceOutputDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.TableDTO;
 import com.alibaba.cloud.ai.dataagent.enums.ArtifactKind;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
 import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.alibaba.cloud.ai.dataagent.util.MarkdownParserUtil;
 import com.alibaba.cloud.ai.graph.GraphLifecycleListener;
@@ -64,6 +66,8 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 
 	private final TurnArtifactService artifactService;
 
+	private final TurnService turnService;
+
 	private final DataAgentProperties properties;
 
 	/** SQL_EXECUTE_NODE 执行前的计划步骤号（按 threadId）。执行完步骤号加了 1 才说明这一步成功了 */
@@ -84,6 +88,7 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		}
 		try {
 			switch (nodeId) {
+				case QUERY_ENHANCE_NODE -> recordFrameAndRoute(turnId, state);
 				case TABLE_RELATION_NODE -> recordSchema(turnId, state);
 				case PLANNER_NODE -> recordPlan(turnId, state);
 				case SQL_EXECUTE_NODE -> recordSqlStep(turnId, threadId(config), state);
@@ -102,6 +107,45 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		if (SQL_EXECUTE_NODE.equals(nodeId)) {
 			sqlStepBefore.remove(threadId(config));
 		}
+	}
+
+	/** 问题改写的结果：FRAME 每轮都写；有路线时写 ROUTE，并把依据的轮次和类型写进 chat_turn（spec 6.3、6.4） */
+	private void recordFrameAndRoute(String turnId, Map<String, Object> state) {
+		Object raw = state.get(QUERY_ENHANCE_NODE_OUTPUT);
+		if (raw == null) {
+			return;
+		}
+		QueryEnhanceOutputDTO output = LENIENT.convertValue(raw, QueryEnhanceOutputDTO.class);
+		QueryEnhanceOutputDTO.Frame frame = output.getFrame();
+		Map<String, Object> framePayload = new LinkedHashMap<>();
+		framePayload.put("resolvedQuery", output.getCanonicalQuery());
+		framePayload.put("metrics", frame == null ? List.of() : nullToEmpty(frame.getMetrics()));
+		framePayload.put("dimensions", frame == null ? List.of() : nullToEmpty(frame.getDimensions()));
+		framePayload.put("filters", frame == null ? List.of() : nullToEmpty(frame.getFilters()));
+		QueryEnhanceOutputDTO.TimeRange range = frame == null ? null : frame.getTimeRange();
+		Map<String, Object> timeRange = null;
+		if (range != null) {
+			timeRange = new LinkedHashMap<>();
+			timeRange.put("from", range.getFrom());
+			timeRange.put("to", range.getTo());
+		}
+		framePayload.put("timeRange", timeRange);
+		framePayload.put("compareTo", frame == null ? null : frame.getCompareTo());
+		artifactService.save(turnId, ArtifactKind.FRAME, 0, framePayload);
+
+		Object decisionRaw = state.get(FOLLOW_UP_DECISION);
+		if (decisionRaw != null) {
+			recordRoute(turnId, LENIENT.convertValue(decisionRaw, FollowUpDecision.class));
+		}
+	}
+
+	private void recordRoute(String turnId, FollowUpDecision decision) {
+		artifactService.save(turnId, ArtifactKind.ROUTE, 0, decision.toRoutePayload());
+		turnService.recordFollowUp(turnId, decision.getParentTurnId(), decision.getType());
+	}
+
+	private static List<String> nullToEmpty(List<String> values) {
+		return values == null ? List.of() : values;
 	}
 
 	private void recordSchema(String turnId, Map<String, Object> state) {

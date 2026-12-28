@@ -166,6 +166,18 @@ public final class Constant {
 	 */
 	public static final String USER_STEERING = "USER_STEERING";
 
+	/**
+	 * 追问候选，{@code List<Map>}，每个 {turnNo, turnId, question, resolvedQuery, frame,
+	 * tables}，按轮次号排序。 为空时问题改写节点不判断追问（spec 6.2）
+	 */
+	public static final String FOLLOW_UP_CANDIDATES = "FOLLOW_UP_CANDIDATES";
+
+	/** 请求带了 forceNew（"完整重新分析"）：不判断追问，ROUTE 里记 userForced */
+	public static final String FOLLOW_UP_FORCED = "FOLLOW_UP_FORCED";
+
+	/** 追问路线，{@code FollowUpDecision}；没有候选、也不是 forceNew 时不写（spec 6.4） */
+	public static final String FOLLOW_UP_DECISION = "FOLLOW_UP_DECISION";
+
 	// StreamEvent 常量
 	public static final String STREAM_EVENT_COMPLETE = "complete";
 

@@ -57,7 +57,7 @@ class PromptConstantTest {
 						"latest_query", "multi_turn", "format"),
 				contract("agent-knowledge", PromptConstant::getAgentKnowledgePromptTemplate, "agentKnowledge"),
 				contract("query-enhancement", PromptConstant::getQueryEnhancementPromptTemplate, "latest_query",
-						"multi_turn", "evidence", "current_time_info", "format"),
+						"multi_turn", "evidence", "current_time_info", "format", "follow_up_candidates"),
 				contract("feasibility-assessment", PromptConstant::getFeasibilityAssessmentPromptTemplate,
 						"canonical_query", "multi_turn", "evidence", "recalled_schema", "format"),
 				contract("mix-selector", PromptConstant::getMixSelectorPromptTemplate, "evidence", "question",

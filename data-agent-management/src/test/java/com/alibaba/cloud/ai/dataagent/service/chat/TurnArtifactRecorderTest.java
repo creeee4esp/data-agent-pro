@@ -15,9 +15,12 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.chat;
 
+import com.alibaba.cloud.ai.dataagent.dto.prompt.QueryEnhanceOutputDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import com.alibaba.cloud.ai.dataagent.enums.ArtifactKind;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpRouter;
 import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -71,13 +74,16 @@ class TurnArtifactRecorderTest {
 
 	private DataAgentProperties properties;
 
+	private TurnService turnService;
+
 	private TurnArtifactRecorder recorder;
 
 	@BeforeEach
 	void setUp() {
 		artifactService = mock(TurnArtifactService.class);
 		properties = new DataAgentProperties();
-		recorder = new TurnArtifactRecorder(artifactService, properties);
+		turnService = mock(TurnService.class);
+		recorder = new TurnArtifactRecorder(artifactService, turnService, properties);
 	}
 
 	private static Map<String, Object> state(Object... keyValues) {
@@ -258,6 +264,61 @@ class TurnArtifactRecorderTest {
 		recorder.after(REPORT_GENERATOR_NODE, state(PLANNER_NODE_OUTPUT, PLAN_JSON), CONFIG, 0L);
 
 		verifyNoInteractions(artifactService);
+	}
+
+	private static final String ENHANCE_JSON = """
+			{"canonical_query":"统计 2025 年华东地区各月销售额","expanded_queries":["a"],
+			 "frame":{"metrics":["销售额"],"dimensions":["月份"],"filters":["地区 = 华东"],
+			          "time_range":{"from":"2025-01-01","to":"2025-12-31"},"compare_to":null},
+			 "follow_up":{"based_on_turn":1,"changes":[{"type":"ADD_FILTER","value":"地区 = 华东"}],
+			              "needs_new_data":false,"about_previous_result":false}}
+			""";
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void queryEnhance_recordsFrameWithResolvedQuery_andNoRouteWithoutDecision() throws Exception {
+		// 从 checkpoint 恢复后是 Map，也要能转换
+		Map<String, Object> output = MAPPER.readValue(ENHANCE_JSON, Map.class);
+
+		recorder.after(QUERY_ENHANCE_NODE, state(QUERY_ENHANCE_NODE_OUTPUT, output), CONFIG, 0L);
+
+		Map<String, Object> frame = saved(ArtifactKind.FRAME, 0);
+		assertEquals("统计 2025 年华东地区各月销售额", frame.get("resolvedQuery"));
+		assertEquals(List.of("地区 = 华东"), frame.get("filters"));
+		assertEquals(Map.of("from", "2025-01-01", "to", "2025-12-31"), frame.get("timeRange"));
+		verify(artifactService, never()).save(any(), eq(ArtifactKind.ROUTE), anyInt(), any());
+		verifyNoInteractions(turnService);
+	}
+
+	@Test
+	void queryEnhance_withDecision_recordsRouteAndTurnLineage() throws Exception {
+		QueryEnhanceOutputDTO output = MAPPER.readValue(ENHANCE_JSON, QueryEnhanceOutputDTO.class);
+		FollowUpDecision decision = FollowUpRouter.decide(output.getFollowUp(),
+				List.of(Map.of("turnNo", 1, "turnId", "turn-0")), false, true);
+
+		recorder.after(QUERY_ENHANCE_NODE,
+				state(QUERY_ENHANCE_NODE_OUTPUT, output, FOLLOW_UP_DECISION, MAPPER.convertValue(decision, Map.class)),
+				CONFIG, 0L);
+
+		Map<String, Object> route = saved(ArtifactKind.ROUTE, 0);
+		assertEquals("R-REFINE", route.get("rule"));
+		assertEquals("REUSE", route.get("executed"));
+		assertEquals(false, route.get("userForced"));
+		// 类型和依据的轮次只存在 chat_turn 里
+		assertTrue(!route.containsKey("type") && !route.containsKey("parentTurnId"));
+		verify(turnService).recordFollowUp("turn-1", "turn-0", "REFINE");
+	}
+
+	@Test
+	void queryEnhanceWithoutFrame_stillRecordsResolvedQuery() throws Exception {
+		QueryEnhanceOutputDTO output = MAPPER.readValue("{\"canonical_query\":\"q\",\"expanded_queries\":[\"a\"]}",
+				QueryEnhanceOutputDTO.class);
+
+		recorder.after(QUERY_ENHANCE_NODE, state(QUERY_ENHANCE_NODE_OUTPUT, output), CONFIG, 0L);
+
+		Map<String, Object> frame = saved(ArtifactKind.FRAME, 0);
+		assertEquals("q", frame.get("resolvedQuery"));
+		assertEquals(List.of(), frame.get("metrics"));
 	}
 
 }

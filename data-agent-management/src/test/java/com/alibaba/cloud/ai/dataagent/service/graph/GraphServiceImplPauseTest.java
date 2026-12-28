@@ -123,7 +123,8 @@ class GraphServiceImplPauseTest {
 		graphService = new GraphServiceImpl(stateGraph, CompileConfig.builder().build(), checkpointSaver, executor,
 				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener, registry, properties,
 				mock(RewindRouter.class), turnService,
-				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class));
+				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class),
+				mock(com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates.class));
 	}
 
 	@AfterEach

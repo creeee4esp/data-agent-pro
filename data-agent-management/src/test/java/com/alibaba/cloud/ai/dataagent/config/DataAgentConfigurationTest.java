@@ -49,6 +49,7 @@ class DataAgentConfigurationTest {
 				new NodeTracingLifecycleListener(mock(Tracer.class), mock(LangfuseService.class)),
 				new com.alibaba.cloud.ai.dataagent.service.chat.TurnArtifactRecorder(
 						mock(com.alibaba.cloud.ai.dataagent.service.chat.TurnArtifactService.class),
+						mock(com.alibaba.cloud.ai.dataagent.service.chat.TurnService.class),
 						new com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties()));
 		BaseCheckpointSaver checkpointSaver = compileConfig.checkpointSaver().orElseThrow();
 		RunnableConfig runnableConfig = RunnableConfig.builder().threadId("chat-session-1").build();

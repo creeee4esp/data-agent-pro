@@ -59,7 +59,8 @@ class TurnArtifactRecorderGraphTest {
 	@SuppressWarnings("unchecked")
 	void recordsPlanAndEachSuccessfulSqlStep() throws Exception {
 		TurnArtifactService artifactService = mock(TurnArtifactService.class);
-		TurnArtifactRecorder recorder = new TurnArtifactRecorder(artifactService, new DataAgentProperties());
+		TurnArtifactRecorder recorder = new TurnArtifactRecorder(artifactService, mock(TurnService.class),
+				new DataAgentProperties());
 
 		KeyStrategyFactory keys = () -> {
 			Map<String, KeyStrategy> map = new HashMap<>();

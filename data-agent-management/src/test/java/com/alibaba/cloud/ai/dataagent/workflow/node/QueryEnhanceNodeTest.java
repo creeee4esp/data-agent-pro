@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.alibaba.cloud.ai.dataagent.dto.prompt.QueryEnhanceOutputDTO;
+import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.support.GraphNodeTestSupport.NodeExecution;
 import com.alibaba.cloud.ai.dataagent.util.ChatResponseUtil;
@@ -34,6 +36,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.EVIDENCE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_CANDIDATES;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_DECISION;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_FORCED;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.INPUT_KEY;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.MULTI_TURN_CONTEXT;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE_OUTPUT;
@@ -56,9 +61,12 @@ class QueryEnhanceNodeTest {
 
 	private QueryEnhanceNode queryEnhanceNode;
 
+	private DataAgentProperties properties;
+
 	@BeforeEach
 	void setUp() {
-		queryEnhanceNode = new QueryEnhanceNode(llmService, new JsonParseUtil(llmService));
+		properties = new DataAgentProperties();
+		queryEnhanceNode = new QueryEnhanceNode(llmService, new JsonParseUtil(llmService), properties);
 	}
 
 	private OverAllState createTestState() {
@@ -171,6 +179,86 @@ class QueryEnhanceNodeTest {
 
 	private QueryEnhanceOutputDTO output(NodeExecution execution) {
 		return (QueryEnhanceOutputDTO) execution.finalResult().get(QUERY_ENHANCE_NODE_OUTPUT);
+	}
+
+	private static final String FOLLOW_UP_OUTPUT = "{\"canonical_query\":\"统计 2025 年华东地区各月销售额\",\"expanded_queries\":[\"a\"],"
+			+ "\"frame\":{\"metrics\":[\"销售额\"],\"filters\":[\"地区 = 华东\"]},"
+			+ "\"follow_up\":{\"based_on_turn\":1,\"changes\":[{\"type\":\"ADD_FILTER\",\"value\":\"地区 = 华东\"}],"
+			+ "\"needs_new_data\":false,\"about_previous_result\":false}}";
+
+	private OverAllState followUpState(boolean forced, List<Map<String, Object>> candidates) {
+		OverAllState state = createTestState();
+		state.registerKeyAndStrategy(FOLLOW_UP_CANDIDATES, new ReplaceStrategy());
+		state.registerKeyAndStrategy(FOLLOW_UP_FORCED, new ReplaceStrategy());
+		state.registerKeyAndStrategy(FOLLOW_UP_DECISION, new ReplaceStrategy());
+		state.updateState(
+				Map.of(INPUT_KEY, "只看华东的", EVIDENCE, "e", FOLLOW_UP_CANDIDATES, candidates, FOLLOW_UP_FORCED, forced));
+		return state;
+	}
+
+	private static List<Map<String, Object>> oneCandidate() {
+		return List.of(Map.of("turnNo", 1, "turnId", "turn-a", "question", "2025 年各月的销售额是多少？", "tables",
+				List.of(Map.of("name", "trade_order", "columns", List.of("order_id", "pay_amount")))));
+	}
+
+	@Test
+	void apply_withCandidates_putsThemInPromptAndDecidesTheRoute() throws Exception {
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
+
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneCandidate())),
+				QUERY_ENHANCE_NODE_OUTPUT);
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture());
+		assertTrue(prompt.getValue().contains("第 1 轮问：2025 年各月的销售额是多少？"));
+		assertTrue(prompt.getValue().contains("trade_order(order_id, pay_amount)"));
+		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
+		assertEquals("R-REFINE", decision.getRule());
+		assertEquals("turn-a", decision.getParentTurnId());
+		assertEquals(FollowUpDecision.EXECUTED_REUSE, decision.getExecuted());
+		assertEquals("地区 = 华东", output(execution).getFrame().getFilters().get(0));
+	}
+
+	@Test
+	void apply_shadowMode_recordsRefineButRunsTheFullFlow() throws Exception {
+		properties.getFollowUp().setReuseEnabled(false);
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
+
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneCandidate())),
+				QUERY_ENHANCE_NODE_OUTPUT);
+
+		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
+		assertEquals("REFINE", decision.getType());
+		assertEquals(FollowUpDecision.EXECUTED_FULL, decision.getExecuted());
+	}
+
+	@Test
+	void apply_forceNew_isNewAndUserForced() throws Exception {
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
+
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(true, List.of())),
+				QUERY_ENHANCE_NODE_OUTPUT);
+
+		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
+		assertEquals("R-NEW", decision.getRule());
+		assertTrue(decision.isUserForced());
+	}
+
+	@Test
+	void apply_withoutCandidates_writesNoDecision() throws Exception {
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
+
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, List.of())),
+				QUERY_ENHANCE_NODE_OUTPUT);
+
+		assertTrue(!execution.finalResult().containsKey(FOLLOW_UP_DECISION));
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llmService).callUser(prompt.capture());
+		assertTrue(prompt.getValue().matches("(?s).*追问候选：\\s*\\(无\\)\\s*最新输入：只看华东的.*"));
 	}
 
 }

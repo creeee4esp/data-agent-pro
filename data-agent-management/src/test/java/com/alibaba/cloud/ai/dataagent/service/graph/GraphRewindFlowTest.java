@@ -204,7 +204,8 @@ class GraphRewindFlowTest {
 		turnService = TurnServiceMocks.stub();
 		graphService = new GraphServiceImpl(graph, compileConfig, saver, executor, multiTurn, langfuse, listener,
 				new InMemoryRunControlRegistry(), properties, router, turnService,
-				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class));
+				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class),
+				mock(com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates.class));
 	}
 
 	@AfterEach

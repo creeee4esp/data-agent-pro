@@ -75,6 +75,24 @@ public interface ChatTurnMapper {
 			""")
 	int countCompletedAfter(@Param("sessionId") String sessionId, @Param("afterTurnNo") int afterTurnNo);
 
+	/**
+	 * 追问候选（spec 6.2）：finishedAfter 之后完成、有 SCHEMA 和至少一条 SQL 产物的轮次，最近的在前，最多 limit 个。
+	 */
+	@Select("""
+			SELECT t.* FROM chat_turn t
+			WHERE t.session_id = #{sessionId} AND t.status = 'COMPLETED' AND t.finish_time >= #{finishedAfter}
+			  AND EXISTS (SELECT 1 FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SCHEMA')
+			  AND EXISTS (SELECT 1 FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SQL')
+			ORDER BY t.turn_no DESC LIMIT #{limit}
+			""")
+	List<ChatTurn> selectRecentReusable(@Param("sessionId") String sessionId,
+			@Param("finishedAfter") LocalDateTime finishedAfter, @Param("limit") int limit);
+
+	/** 记录追问路线：依据的轮次和类型（spec 4.2，这两项只存在这里）。 */
+	@Update("UPDATE chat_turn SET parent_turn_id = #{parentTurnId}, follow_up_type = #{followUpType} WHERE id = #{id}")
+	int updateFollowUp(@Param("id") String id, @Param("parentTurnId") String parentTurnId,
+			@Param("followUpType") String followUpType);
+
 	/** 未结束状态之间的切换：只有 thread_id 和当前状态都对得上才改；回退分叉时同时换成新的 thread_id。 */
 	@Update("""
 			UPDATE chat_turn SET status = #{to}, thread_id = #{newThreadId}

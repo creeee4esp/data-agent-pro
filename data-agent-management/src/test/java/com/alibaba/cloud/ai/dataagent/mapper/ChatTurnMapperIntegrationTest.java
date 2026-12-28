@@ -213,4 +213,46 @@ class ChatTurnMapperIntegrationTest {
 		assertThat(turnService.findOpenTurn("s1")).isNull();
 	}
 
+	private ChatTurn completedTurn(String question, String threadId, boolean withSchema, boolean withSql) {
+		ChatTurn turn = turnService.startTurn("s1", "1", question, threadId);
+		TurnArtifactService artifacts = new TurnArtifactService(artifactMapper);
+		if (withSchema) {
+			artifacts.save(turn.getId(), com.alibaba.cloud.ai.dataagent.enums.ArtifactKind.SCHEMA, 0,
+					Map.of("tables", List.of()));
+		}
+		if (withSql) {
+			artifacts.save(turn.getId(), com.alibaba.cloud.ai.dataagent.enums.ArtifactKind.SQL, 1,
+					Map.of("sql", "SELECT 1"));
+		}
+		turnService.completed(threadId, "t");
+		return turn;
+	}
+
+	@Test
+	void selectRecentReusable_onlyCompletedRecentTurnsWithSchemaAndSql_newestFirst() {
+		ChatTurn first = completedTurn("q1", "g1", true, true);
+		completedTurn("闲聊", "g2", false, false);
+		completedTurn("只有选表", "g3", true, false);
+		ChatTurn fourth = completedTurn("q4", "g4", true, true);
+		turnService.startTurn("s1", "1", "进行中", "g5");
+
+		List<ChatTurn> turns = turnMapper.selectRecentReusable("s1", LocalDateTime.now().minusHours(1), 5);
+		assertThat(turns).extracting(ChatTurn::getId).containsExactly(fourth.getId(), first.getId());
+
+		assertThat(turnMapper.selectRecentReusable("s1", LocalDateTime.now().minusHours(1), 1)).hasSize(1);
+		assertThat(turnMapper.selectRecentReusable("s1", LocalDateTime.now().plusMinutes(1), 5)).isEmpty();
+	}
+
+	@Test
+	void recordFollowUp_writesParentAndType() {
+		ChatTurn base = completedTurn("q1", "g1", true, true);
+		ChatTurn turn = turnService.startTurn("s1", "1", "只看华东", "g2");
+
+		turnService.recordFollowUp(turn.getId(), base.getId(), "REFINE");
+
+		ChatTurn saved = turnMapper.selectById(turn.getId());
+		assertThat(saved.getParentTurnId()).isEqualTo(base.getId());
+		assertThat(saved.getFollowUpType()).isEqualTo("REFINE");
+	}
+
 }

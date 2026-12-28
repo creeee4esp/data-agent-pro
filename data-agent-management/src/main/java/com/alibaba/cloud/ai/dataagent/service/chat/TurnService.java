@@ -139,6 +139,16 @@ public class TurnService {
 		}
 	}
 
+	/** 追问路线：写入这一轮依据的轮次和类型（spec 6.4）。NEW 时 parentTurnId 为 null。 */
+	public void recordFollowUp(String turnId, String parentTurnId, String followUpType) {
+		try {
+			turnMapper.updateFollowUp(turnId, parentTurnId, followUpType);
+		}
+		catch (RuntimeException e) {
+			log.warn("Failed to record follow-up route of turn {}", turnId, e);
+		}
+	}
+
 	/** 服务启动：运行中、暂停中的轮次已经无法恢复（暂停记录只在内存里），标为过期。 */
 	@EventListener(ApplicationReadyEvent.class)
 	public void expireInterruptedTurns() {
