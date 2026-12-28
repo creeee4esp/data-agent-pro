@@ -59,8 +59,22 @@ class ChatControllerTest {
 
 	@BeforeEach
 	void setUp() {
+		feedbackService = org.mockito.Mockito
+			.mock(com.alibaba.cloud.ai.dataagent.service.feedback.FeedbackService.class);
 		chatController = new ChatController(chatSessionService, chatMessageService, turnService, sessionTitleService,
-				reportTemplateUtil);
+				reportTemplateUtil, feedbackService);
+	}
+
+	private com.alibaba.cloud.ai.dataagent.service.feedback.FeedbackService feedbackService;
+
+	@Test
+	void rateTurn_passesTheIntegerScore_andRejectsNonIntegers() {
+		org.mockito.Mockito.when(feedbackService.rate("s1", "t1", 4))
+			.thenReturn(new com.alibaba.cloud.ai.dataagent.vo.FeedbackStatus("t1", true, 4));
+
+		assertEquals(4, chatController.rateTurn("s1", "t1", Map.of("score", 4)).getBody().getScore());
+		chatController.rateTurn("s1", "t1", Map.of("score", 4.5));
+		org.mockito.Mockito.verify(feedbackService).rate("s1", "t1", null);
 	}
 
 	@Test

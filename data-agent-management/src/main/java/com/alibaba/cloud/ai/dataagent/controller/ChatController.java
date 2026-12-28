@@ -22,8 +22,10 @@ import com.alibaba.cloud.ai.dataagent.service.chat.ChatMessageService;
 import com.alibaba.cloud.ai.dataagent.service.chat.ChatSessionService;
 import com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService;
 import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
+import com.alibaba.cloud.ai.dataagent.service.feedback.FeedbackService;
 import com.alibaba.cloud.ai.dataagent.util.ReportTemplateUtil;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
+import com.alibaba.cloud.ai.dataagent.vo.FeedbackStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -57,6 +59,27 @@ public class ChatController {
 	private final SessionTitleService sessionTitleService;
 
 	private final ReportTemplateUtil reportTemplateUtil;
+
+	private final FeedbackService feedbackService;
+
+	/**
+	 * 给一轮回答打分或改分（rating spec 4.1）。只能给会话里最新的、已完成的一轮打分。
+	 */
+	@PostMapping("/sessions/{sessionId}/turns/{turnId}/feedback")
+	public ResponseEntity<FeedbackStatus> rateTurn(@PathVariable("sessionId") String sessionId,
+			@PathVariable("turnId") String turnId, @RequestBody Map<String, Object> request) {
+		Object score = request == null ? null : request.get("score");
+		Integer value = score instanceof Integer integer ? integer : null;
+		return ResponseEntity.ok(feedbackService.rate(sessionId, turnId, value));
+	}
+
+	/**
+	 * 会话里最新一轮的评分状态：能不能打分、已打了几星。
+	 */
+	@GetMapping("/sessions/{sessionId}/feedback/latest")
+	public ResponseEntity<FeedbackStatus> latestFeedback(@PathVariable("sessionId") String sessionId) {
+		return ResponseEntity.ok(feedbackService.latest(sessionId));
+	}
 
 	/**
 	 * Get session list for an agent

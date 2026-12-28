@@ -42,6 +42,10 @@ public interface ChatTurnMapper {
 	@Select("SELECT * FROM chat_turn WHERE id = #{id}")
 	ChatTurn selectById(@Param("id") String id);
 
+	/** 会话里轮次号最大的那一轮，不论状态（评分资格按它判断，rating spec 4.2）。 */
+	@Select("SELECT * FROM chat_turn WHERE session_id = #{sessionId} ORDER BY turn_no DESC LIMIT 1")
+	ChatTurn selectLatestBySession(@Param("sessionId") String sessionId);
+
 	@Select("""
 			SELECT * FROM chat_turn
 			WHERE session_id = #{sessionId} AND status IN ('RUNNING', 'PAUSED', 'WAITING_REVIEW')

@@ -58,6 +58,7 @@ class ChatTurnMapperIntegrationTest {
 
 	@BeforeEach
 	void setUp() {
+		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_feedback");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_turn_artifact");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_message");
 		jdbcTemplate.execute("DROP TABLE IF EXISTS chat_turn");
