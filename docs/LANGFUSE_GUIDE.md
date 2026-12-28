@@ -96,8 +96,27 @@ graph-stream                  根 span：一次提问（输入是问题，输出
 |---|---|
 | Sessions、Users | 还没上报会话 id、用户 id。要在根 span 上加 `langfuse.session.id`、`langfuse.user.id` |
 | 工具调用明细 | schema 补全的工具调用还没有单独的 tool span，只能从 `llm` 的累计 token 看出总量 |
-| 用户反馈 | 还没有点赞点踩。以后通过 `/api/public/scores` 写入，在 Scores 里查看 |
+| 用户反馈 | 只有 1～5 星评分（见 7.1），还没有评论和原因标签 |
 | 人工反馈后的恢复 | 恢复执行会开一条新的 trace（`graph-feedback`），和第一段没有关联 |
+
+### 7.1 回答评分和追问路线
+
+**评分**：用户在回答下方打的 1～5 星，以 score `user_rating`（NUMERIC，1～5，在 Settings → Scores Configs 里）写到这一轮最终那段执行的 trace 上。每轮只有一条，改分时覆盖。MySQL 的 `chat_feedback` 是权威数据，Langfuse 关闭或同步失败时这里会缺。
+
+- 看某次回答的评分：打开 trace，右上角 Scores。
+- 只看低分回答：Tracing 里加筛选 Scores → `user_rating` ≤ 2。
+- 平均分趋势：看板里新建 widget，view 选 scores，指标 `avg(value)`，筛选 name = `user_rating`，按时间分组。
+
+**追问路线**（trace 级 tag 和 metadata，问题改写、复用、SQL 生成节点执行完时写入）：
+
+| tag | 含义 |
+|---|---|
+| `follow-up:NEW` / `REFINE` / `EXTEND` / `ABOUT_RESULT` | 这一轮判定的追问类型；会话的第一轮没有 |
+| `route:REUSE` | 沿用了之前轮次的选表 |
+| `route:FULL` | 走了完整流程 |
+| `route:fallback` | 中途改走完整流程（还原失败、表不够、依据的那一轮不能复用），原因在 metadata `follow_up_fallback` |
+
+两者可以一起筛选，例如 tag `route:REUSE` 加 `user_rating` ≤ 2，看复用出错的回答；或者分别筛 `route:REUSE` 和 `route:FULL`，比较耗时和费用。
 
 ## 8. 直接查数据（排查用）
 

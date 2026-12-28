@@ -1,7 +1,7 @@
 # Spec：回答评分（1～5 星）并同步到 Langfuse
 
 - 日期：2026-12-21，2026-12-28 按问答轮次重写
-- 状态：待实现
+- 状态：已实现（本地提交），待联调
 - 读者：负责实现的开发者
 - 相关文档：[问答轮次与多轮追问](2026-12-28-chat-turn-follow-up-spec.md)（本文依赖其中的 `chat_turn`）。本文替代 [问答轮次与评分讨论稿](2026-12-28-chat-turn-and-feedback-discussion.md) 第 4、5 节
 
@@ -107,11 +107,11 @@ CREATE TABLE IF NOT EXISTS chat_feedback (
 - 成功后 `UPDATE chat_feedback SET langfuse_synced = 1 WHERE turn_id = ? AND version = ?`：期间又改了分，版本对不上就不标，下一个同步任务会处理。
 - 失败只记 warn 日志，日志里不打印 key。补发脚本不在本期范围。
 
-**实现前要先验证**：Langfuse 对同一个 score `id` 的重复写入是不是覆盖（R3 依赖这一点）。在开发用的 Langfuse 上用 curl 写两次同一个 id、不同的 value，看网页或 ClickHouse 的 `scores` 表。如果不是覆盖，先告诉用户再决定做法。
+**已验证**（2026-12-28，本地 Langfuse 4.101）：同一个 score `id` 写两次不同的值，ClickHouse `scores` 表里只剩一行，值是后写的那个，所以改分是覆盖。
 
 ### 4.4 Langfuse 一侧
 
-- 用接口 `POST /api/public/score-configs` 建 `user_rating`：类型 NUMERIC，范围 1～5。建之前先查有没有同名的，避免重复。拿到的 config id 写进配置 `spring.ai.alibaba.data-agent.feedback.langfuse-score-config-id`（可以为空，为空时请求体不带 `configId`）。
+- 用接口 `POST /api/public/score-configs` 建 `user_rating`：类型 NUMERIC，范围 1～5。建之前先查有没有同名的，避免重复。后端第一次同步时按名字查出 config id 并缓存（跳过已归档的），查不到就不带 `configId`，所以不需要额外配置，换一个 Langfuse 环境也不用改代码。
 - 在 `docs/LANGFUSE_GUIDE.md` 补一节：在哪里看评分，怎么按 `user_rating` 筛选 trace，怎么和追问路线的 tag（`route:REUSE` 等）一起筛选。
 
 ## 5. 前端（`data-agent-frontend-nuxt`）
