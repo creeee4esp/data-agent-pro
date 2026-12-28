@@ -42,6 +42,8 @@ export interface GraphRequest {
   resume?: boolean;
   /** 恢复时用户补充的提示，可为空 */
   steerText?: string;
+  /** 完整重新分析：不判断追问，不沿用之前轮次的选表 */
+  forceNew?: boolean;
 }
 
 /**
@@ -157,6 +159,9 @@ class GraphService {
       if (request.steerText) {
         params.append("steerText", request.steerText);
       }
+    }
+    if (request.forceNew) {
+      params.append("forceNew", "true");
     }
 
     const url = `${API_BASE_URL}/stream/search?${params.toString()}`;

@@ -310,6 +310,38 @@ class TurnArtifactRecorderTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void turnReuse_success_copiesTheRebuiltSchemaAndUpdatesTheRoute() throws Exception {
+		FollowUpDecision decision = new FollowUpDecision();
+		decision.setRule("R-REFINE");
+		decision.setType("REFINE");
+		decision.setParentTurnId("turn-0");
+		decision.setExecuted("REUSE");
+		decision.setReused(List.of("SCHEMA", "SQL#1"));
+
+		recorder.after(TURN_REUSE_NODE, state(FOLLOW_UP_DECISION, decision, TABLE_RELATION_OUTPUT,
+				MAPPER.readValue(SCHEMA_JSON, SchemaDTO.class), DB_DIALECT_TYPE, "mysql"), CONFIG, 0L);
+
+		List<Map<String, Object>> tables = (List<Map<String, Object>>) saved(ArtifactKind.SCHEMA, 0).get("tables");
+		assertEquals(2, tables.size());
+		assertEquals(List.of("SCHEMA", "SQL#1"), saved(ArtifactKind.ROUTE, 0).get("reused"));
+		verify(turnService).recordFollowUp("turn-1", "turn-0", "REFINE");
+	}
+
+	@Test
+	void turnReuse_fallback_recordsTheReasonButNoSchema() {
+		FollowUpDecision decision = new FollowUpDecision();
+		decision.setType("REFINE");
+		decision.setExecuted("FULL");
+		decision.setFallback("无法还原第 1 轮的选表");
+
+		recorder.after(TURN_REUSE_NODE, state(FOLLOW_UP_DECISION, decision), CONFIG, 0L);
+
+		assertEquals("无法还原第 1 轮的选表", saved(ArtifactKind.ROUTE, 0).get("fallback"));
+		verify(artifactService, never()).save(any(), eq(ArtifactKind.SCHEMA), anyInt(), any());
+	}
+
+	@Test
 	void queryEnhanceWithoutFrame_stillRecordsResolvedQuery() throws Exception {
 		QueryEnhanceOutputDTO output = MAPPER.readValue("{\"canonical_query\":\"q\",\"expanded_queries\":[\"a\"]}",
 				QueryEnhanceOutputDTO.class);

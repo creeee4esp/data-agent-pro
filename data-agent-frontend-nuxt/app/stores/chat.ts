@@ -315,7 +315,7 @@ export const useChatStore = defineStore('chat', () => {
 	}
 
 	// ── Message send & stream ───────────────────────────────────────────────────
-	async function sendMessage(query: string) {
+	async function sendMessage(query: string, options: { forceNew?: boolean } = {}) {
 		if (!currentSession.value) return;
 		// 暂停期间发新问题：后端会作废暂停的运行，前端这里清掉暂停状态
 		clearPaused();
@@ -342,6 +342,8 @@ export const useChatStore = defineStore('chat', () => {
 			// A normal message starts a fresh graph run. The backend returns its run ID
 			// and submitFeedback reuses it only when resuming an interrupted graph.
 			threadId: undefined,
+			// 完整重新分析：后端不判断追问，不沿用之前轮次的选表
+			forceNew: options.forceNew || undefined,
 		};
 
 		await _sendGraphRequest(request);
@@ -363,6 +365,7 @@ export const useChatStore = defineStore('chat', () => {
 			...request,
 			resume: undefined,
 			steerText: undefined,
+			forceNew: undefined,
 		};
 		lastRequest.value = reusableRequest;
 		isStreaming.value = true;

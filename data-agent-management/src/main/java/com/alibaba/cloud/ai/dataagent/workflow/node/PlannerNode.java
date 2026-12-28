@@ -94,7 +94,8 @@ public class PlannerNode implements NodeAction {
 		BeanOutputConverter<Plan> beanOutputConverter = new BeanOutputConverter<>(Plan.class);
 		Map<String, Object> params = Map.of("user_question", userPrompt, "schema", schemaStr, "evidence", evidence,
 				"semantic_model", semanticModel, "plan_validation_error", formatValidationError(validationError),
-				"format", beanOutputConverter.getFormat());
+				"format", beanOutputConverter.getFormat(), "follow_up_base",
+				PromptHelper.followUpSection(StateUtil.getStringValue(state, FOLLOW_UP_BASE, "")));
 		// 生成计划
 		String plannerPrompt = PromptHelper.appendSteering(PromptConstant.getPlannerPromptTemplate().render(params),
 				StateUtil.getSteeringTexts(state));

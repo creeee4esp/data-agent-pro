@@ -46,4 +46,7 @@ public class SqlGenerationDTO {
 	/** 用户在运行中暂停后补充的提示，按时间先后；没有时为空。 */
 	private List<String> userSteering;
 
+	/** 追问复用时的说明（状态 FOLLOW_UP_BASE）；不复用时为空。 */
+	private String followUpBase;
+
 }

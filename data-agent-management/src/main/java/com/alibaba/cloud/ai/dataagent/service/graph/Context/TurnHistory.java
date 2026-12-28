@@ -198,7 +198,8 @@ public class TurnHistory {
 		}
 		List<String> steps = new ArrayList<>();
 		plan.path("steps").forEach(step -> {
-			if (StringUtils.isNotBlank(step.path("instruction").asText())) {
+			// 报告步骤没有 instruction（JSON null），asText() 会得到 "null"
+			if (step.path("instruction").isTextual() && StringUtils.isNotBlank(step.path("instruction").asText())) {
 				steps.add(step.path("instruction").asText().trim());
 			}
 		});

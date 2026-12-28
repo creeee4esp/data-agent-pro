@@ -89,6 +89,7 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		try {
 			switch (nodeId) {
 				case QUERY_ENHANCE_NODE -> recordFrameAndRoute(turnId, state);
+				case TURN_REUSE_NODE -> recordReuse(turnId, state);
 				case TABLE_RELATION_NODE -> recordSchema(turnId, state);
 				case PLANNER_NODE -> recordPlan(turnId, state);
 				case SQL_EXECUTE_NODE -> recordSqlStep(turnId, threadId(config), state);
@@ -137,6 +138,21 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		if (decisionRaw != null) {
 			recordRoute(turnId, LENIENT.convertValue(decisionRaw, FollowUpDecision.class));
 		}
+	}
+
+	/**
+	 * 复用节点执行完：路线更新了（沿用了什么、或者改为完整流程的原因）；还原成功时把这次生成的选表写成本轮的 SCHEMA（规则 5：复制，不引用）
+	 */
+	private void recordReuse(String turnId, Map<String, Object> state) {
+		Object decisionRaw = state.get(FOLLOW_UP_DECISION);
+		if (decisionRaw == null) {
+			return;
+		}
+		FollowUpDecision decision = LENIENT.convertValue(decisionRaw, FollowUpDecision.class);
+		if (decision.isReuse()) {
+			recordSchema(turnId, state);
+		}
+		recordRoute(turnId, decision);
 	}
 
 	private void recordRoute(String turnId, FollowUpDecision decision) {

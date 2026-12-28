@@ -144,6 +144,20 @@
 					</div>
 				</template>
 
+				<!-- ── Follow-up reused an earlier turn: offer a full re-analysis ── -->
+				<div v-if="!store.isStreaming && !store.paused && forceNewTarget" class="force-new-row">
+					<v-btn
+						size="small"
+						variant="tonal"
+						color="primary"
+						prepend-icon="mdi-refresh"
+						@click="store.sendMessage(forceNewTarget, { forceNew: true })"
+					>
+						完整重新分析
+					</v-btn>
+					<span class="force-new-hint">这一轮沿用了之前轮次的选表；结果不对时可以不沿用，重新完整分析</span>
+				</div>
+
 				<!-- ── Streaming: rewind notice ───────────────────────── -->
 				<div v-if="store.isStreaming && store.resumeNotice" class="resume-notice">
 					<v-icon size="14" class="mr-1">mdi-undo-variant</v-icon>{{ store.resumeNotice }}
@@ -207,6 +221,7 @@ import { renderMarkdownContent } from '~/utils/markdown';
 import { useEchartsRenderer } from '~/composables/useEchartsRenderer';
 import { useChatStore } from '~/stores/chat';
 import { extractReportContent } from '~/utils/reportTimeline';
+import { forceNewQuestion } from '~/utils/followUp';
 import type { ResultData } from '~/services/resultSet/index';
 import type { ChatMessage } from '~/services/chat/index';
 import ChatWelcome from './ChatWelcome.vue';
@@ -250,6 +265,11 @@ const filteredMessages = computed<ChatMessage[]>(() => {
 	}
 	return result;
 });
+
+/** 最后一轮沿用了之前的轮次时，"完整重新分析"要重发的问题 */
+const forceNewTarget = computed(() =>
+	forceNewQuestion(store.currentMessages, safeParseBlocks),
+);
 
 const SANITIZE_OPTIONS = {
 	ADD_TAGS: ['div'],
@@ -403,6 +423,18 @@ watch(
 	max-width: 100% !important;
 	flex: 1;
 	min-width: 0;
+}
+
+.force-new-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-left: 44px;
+}
+
+.force-new-hint {
+	font-size: 12.5px;
+	color: #64748b;
 }
 
 .resume-notice {

@@ -88,4 +88,49 @@ class QueryEnhanceDispatcherTest {
 		assertThrows(IllegalStateException.class, () -> dispatcher.apply(state));
 	}
 
+	private static com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision decision(String executed) {
+		com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision decision = new com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision();
+		decision.setExecuted(executed);
+		return decision;
+	}
+
+	@Test
+	void apply_reuseRoute_goesToTurnReuse() throws Exception {
+		OverAllState state = new OverAllState();
+		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, TestFixtures.createQueryEnhanceDTO("只看华东"),
+				FOLLOW_UP_DECISION, decision("REUSE")));
+
+		assertEquals(TURN_REUSE_NODE, dispatcher.apply(state));
+	}
+
+	@Test
+	void apply_reuseRouteRestoredFromCheckpointAsMap_goesToTurnReuse() throws Exception {
+		OverAllState state = new OverAllState();
+		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, TestFixtures.createQueryEnhanceDTO("只看华东"),
+				FOLLOW_UP_DECISION, new java.util.HashMap<>(Map.of("rule", "R-REFINE", "executed", "REUSE"))));
+
+		assertEquals(TURN_REUSE_NODE, dispatcher.apply(state));
+	}
+
+	@Test
+	void apply_fullRoute_goesToSchemaRecall() throws Exception {
+		OverAllState state = new OverAllState();
+		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, TestFixtures.createQueryEnhanceDTO("换个话题"),
+				FOLLOW_UP_DECISION, decision("FULL")));
+
+		assertEquals(SCHEMA_RECALL_NODE, dispatcher.apply(state));
+	}
+
+	@Test
+	void turnReuseDispatcher_plannerOnSuccess_schemaRecallOnFallback() {
+		OverAllState reused = new OverAllState();
+		reused.updateState(Map.of(FOLLOW_UP_DECISION, decision("REUSE")));
+		OverAllState fellBack = new OverAllState();
+		fellBack.updateState(Map.of(FOLLOW_UP_DECISION, decision("FULL")));
+
+		assertEquals(PLANNER_NODE, new TurnReuseDispatcher().apply(reused));
+		assertEquals(SCHEMA_RECALL_NODE, new TurnReuseDispatcher().apply(fellBack));
+		assertEquals(SCHEMA_RECALL_NODE, new TurnReuseDispatcher().apply(new OverAllState()));
+	}
+
 }

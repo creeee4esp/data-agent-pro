@@ -176,6 +176,7 @@ public class SqlGenerateNode implements NodeAction {
 			.executionDescription(executionDescription)
 			.dialect(dialect)
 			.userSteering(StateUtil.getSteeringTexts(state))
+			.followUpBase(StateUtil.getStringValue(state, FOLLOW_UP_BASE, ""))
 			.build();
 
 		return nl2SqlService.generateSql(sqlGenerationDTO);

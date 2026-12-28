@@ -216,6 +216,7 @@ public class DataAgentConfiguration implements DisposableBean {
 			keyStrategyHashMap.put(FOLLOW_UP_CANDIDATES, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FOLLOW_UP_FORCED, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FOLLOW_UP_DECISION, KeyStrategy.REPLACE);
+			keyStrategyHashMap.put(FOLLOW_UP_BASE, KeyStrategy.REPLACE);
 			// Final result
 			keyStrategyHashMap.put(RESULT, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(FINAL_ANSWER, KeyStrategy.REPLACE);
@@ -228,6 +229,7 @@ public class DataAgentConfiguration implements DisposableBean {
 			.addNode(EVIDENCE_RECALL_NODE,
 					nodeBeanUtil.getNodeBeanAsync(EVIDENCE_RECALL_NODE, EvidenceRecallNode.class))
 			.addNode(QUERY_ENHANCE_NODE, nodeBeanUtil.getNodeBeanAsync(QUERY_ENHANCE_NODE, QueryEnhanceNode.class))
+			.addNode(TURN_REUSE_NODE, nodeBeanUtil.getNodeBeanAsync(TURN_REUSE_NODE, TurnReuseNode.class))
 			.addNode(SCHEMA_RECALL_NODE, nodeBeanUtil.getNodeBeanAsync(SCHEMA_RECALL_NODE, SchemaRecallNode.class))
 			.addNode(TABLE_RELATION_NODE, nodeBeanUtil.getNodeBeanAsync(TABLE_RELATION_NODE, TableRelationNode.class))
 			.addNode(FEASIBILITY_ASSESSMENT_NODE,
@@ -252,7 +254,10 @@ public class DataAgentConfiguration implements DisposableBean {
 					Map.of(EVIDENCE_RECALL_NODE, EVIDENCE_RECALL_NODE, END, END))
 			.addEdge(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE)
 			.addConditionalEdges(QUERY_ENHANCE_NODE, edge_async(new QueryEnhanceDispatcher()),
-					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, END, END))
+					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, TURN_REUSE_NODE, TURN_REUSE_NODE, END, END))
+			// 追问复用：还原上一轮的选表后直接规划，还原失败走完整流程（spec 6.5）
+			.addConditionalEdges(TURN_REUSE_NODE, edge_async(new TurnReuseDispatcher()),
+					Map.of(PLANNER_NODE, PLANNER_NODE, SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))
 			.addConditionalEdges(SCHEMA_RECALL_NODE, edge_async(new SchemaRecallDispatcher()),
 					Map.of(TABLE_RELATION_NODE, TABLE_RELATION_NODE, END, END))
 

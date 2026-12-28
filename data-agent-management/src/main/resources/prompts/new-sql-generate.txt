@@ -56,3 +56,4 @@
 # 输出
 
 只输出 SQL 语句本身。
+{follow_up_base}

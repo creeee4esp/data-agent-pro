@@ -106,3 +106,4 @@ instruction 必须明确输入来自哪些前序步骤、使用哪些已有列�
 # 当前用户需求
 
 {user_question}
+{follow_up_base}

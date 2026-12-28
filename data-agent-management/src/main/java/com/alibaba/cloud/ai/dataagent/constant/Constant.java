@@ -178,6 +178,14 @@ public final class Constant {
 	/** 追问路线，{@code FollowUpDecision}；没有候选、也不是 forceNew 时不写（spec 6.4） */
 	public static final String FOLLOW_UP_DECISION = "FOLLOW_UP_DECISION";
 
+	/**
+	 * 复用时给规划和 SQL 生成的说明：依据的轮次、变化、那一轮的计划和 SQL（spec 6.5）。不复用时为空字符串
+	 */
+	public static final String FOLLOW_UP_BASE = "FOLLOW_UP_BASE";
+
+	/** 复用上一轮选表的节点，不调模型 */
+	public static final String TURN_REUSE_NODE = "TURN_REUSE_NODE";
+
 	// StreamEvent 常量
 	public static final String STREAM_EVENT_COMPLETE = "complete";
 

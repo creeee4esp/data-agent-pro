@@ -203,6 +203,11 @@ const NODE_LABEL_MAP: Record<string, NodeDef> = {
 		label: '表关系分析',
 		icon: 'mdi-table-network',
 	},
+	TurnReuseNode: {
+		nodeName: 'TurnReuseNode',
+		label: '沿用上一轮',
+		icon: 'mdi-history',
+	},
 	PlannerNode: {
 		nodeName: 'PlannerNode',
 		label: '制定计划',
