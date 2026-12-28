@@ -89,14 +89,21 @@ class SchemaRebuilderTest {
 
 	@Test
 	void rebuildsWithAllColumnsAndOnlyForeignKeysInsideTheTables() {
-		List<Document> columns = List.of(new Document("c", Map.of("name", "pay_amount")));
-		when(schemaService.getTableDocuments(9, TABLES)).thenReturn(List.of(table("trade_order"), table("pay_refund")));
-		when(schemaService.getColumnDocumentsByTableName(9, TABLES)).thenReturn(columns);
+		Document column = new Document("c", Map.of("name", "pay_amount", "tableName", "trade_order"));
+		Document fuzzyColumn = new Document("c2", Map.of("name", "province", "tableName", "pay_refund_bak"));
+		List<Document> columns = List.of(column);
+		Document tradeOrder = table("trade_order");
+		Document payRefund = table("pay_refund");
+		// 向量库按分词匹配，会连带返回名字相近的表和它们的列
+		when(schemaService.getTableDocuments(9, TABLES))
+			.thenReturn(List.of(tradeOrder, payRefund, table("pay_refund_bak")));
+		when(schemaService.getColumnDocumentsByTableName(9, TABLES)).thenReturn(List.of(column, fuzzyColumn));
 		doAnswer(invocation -> {
 			SchemaDTO schema = invocation.getArgument(3);
 			schema.setForeignKeys(List.of("pay_refund.order_id=trade_order.order_id"));
 			return null;
-		}).when(schemaService).buildSchemaFromDocuments(eq("1"), eq(columns), any(), any());
+		}).when(schemaService)
+			.buildSchemaFromDocuments(eq("1"), eq(columns), eq(List.of(tradeOrder, payRefund)), any());
 		when(datasourceService.getLogicalRelations(9)).thenReturn(List.of(relation("pay_refund", "trade_order"),
 				relation("trade_order", "dim_region"), relation("trade_order", "pay_refund")));
 

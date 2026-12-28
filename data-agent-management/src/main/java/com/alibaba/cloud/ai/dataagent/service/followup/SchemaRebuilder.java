@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.service.followup;
 
 import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
+import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.entity.LogicalRelation;
@@ -74,19 +75,22 @@ public class SchemaRebuilder {
 			return null;
 		}
 		Integer datasourceId = agentDatasource.getDatasourceId();
-		List<Document> tableDocuments = schemaService.getTableDocuments(datasourceId, tableNames);
+		// 向量库的 IN 过滤按分词匹配：查 dim_region 会连带查出 dim_region_bak_xxx。这里只保留名字完全一致的
+		Set<String> wanted = new HashSet<>(tableNames);
+		List<Document> tableDocuments = schemaService.getTableDocuments(datasourceId, tableNames)
+			.stream()
+			.filter(document -> wanted.contains(metadata(document, DocumentMetadataConstant.NAME)))
+			.toList();
 		Set<String> found = new HashSet<>();
-		tableDocuments.forEach(document -> {
-			Object name = document.getMetadata().get("name");
-			if (name != null) {
-				found.add(name.toString());
-			}
-		});
+		tableDocuments.forEach(document -> found.add(metadata(document, DocumentMetadataConstant.NAME)));
 		if (!found.containsAll(tableNames)) {
 			log.info("Cannot rebuild schema: tables {} not all found (found {})", tableNames, found);
 			return null;
 		}
-		List<Document> columnDocuments = schemaService.getColumnDocumentsByTableName(datasourceId, tableNames);
+		List<Document> columnDocuments = schemaService.getColumnDocumentsByTableName(datasourceId, tableNames)
+			.stream()
+			.filter(document -> wanted.contains(metadata(document, DocumentMetadataConstant.TABLE_NAME)))
+			.toList();
 
 		DbConfigBO dbConfig = databaseUtil.getAgentDbConfig(agent);
 		SchemaDTO schema = new SchemaDTO();
@@ -102,6 +106,11 @@ public class SchemaRebuilder {
 		String semanticModelPrompt = PromptHelper
 			.buildSemanticModelPrompt(semanticModelService.getByAgentIdAndTableNames(agent, tableNames));
 		return new Rebuilt(schema, semanticModelPrompt, dbConfig.getDialectType());
+	}
+
+	private static String metadata(Document document, String key) {
+		Object value = document.getMetadata().get(key);
+		return value == null ? null : value.toString();
 	}
 
 	/** 两端都在这几张表里的逻辑外键，格式和 TableRelationNode 一致：a.x=b.y */
