@@ -28,10 +28,11 @@ import java.util.Set;
  * 追问路线规则（spec 6.4）。模型只描述变化，走哪条路线由这里决定，按顺序匹配：
  *
  * <ol>
- * <li>R-NEW：没有 follow_up、based_on_turn 为空或不在候选里、changes 含 NEW_TOPIC 或非法类型 → NEW，完整流程</li>
+ * <li>R-NEW：没有 follow_up、based_on_turn 为空或不在轮次索引里、changes 含 NEW_TOPIC 或非法类型 →
+ * NEW，完整流程</li>
  * <li>R-RESULT：about_previous_result → ABOUT_RESULT，第一版走完整流程</li>
  * <li>R-EXTEND：needs_new_data → EXTEND，第一版走完整流程</li>
- * <li>R-REFINE：其余（包括 changes 为空的"再算一遍"）→ REFINE，复用；影子模式下只记录，走完整流程</li>
+ * <li>R-REFINE：其余（包括 changes 为空的"再算一遍"）→ REFINE，复用；那一轮不能复用、或者影子模式时，走完整流程</li>
  * </ol>
  */
 public final class FollowUpRouter {
@@ -46,25 +47,25 @@ public final class FollowUpRouter {
 
 	/**
 	 * @param followUp 模型输出的 follow_up，可以为 null
-	 * @param candidates 追问候选（状态 key FOLLOW_UP_CANDIDATES）
+	 * @param turns 轮次索引（状态 key FOLLOW_UP_TURNS），每项 {turnNo, turnId, reusable, reason}
 	 * @param forced 请求带了 forceNew
 	 * @param reuseEnabled 是否真的复用（follow-up.reuse-enabled）
-	 * @return 路线；没有候选、也不是 forceNew 时返回 null（不需要判断，也不记录）
+	 * @return 路线；会话里还没有已完成的轮次、也不是 forceNew 时返回 null（不需要判断，也不记录）
 	 */
-	public static FollowUpDecision decide(QueryEnhanceOutputDTO.FollowUp followUp, List<Map<String, Object>> candidates,
+	public static FollowUpDecision decide(QueryEnhanceOutputDTO.FollowUp followUp, List<Map<String, Object>> turns,
 			boolean forced, boolean reuseEnabled) {
 		if (forced) {
 			FollowUpDecision decision = newTopic();
 			decision.setUserForced(true);
 			return decision;
 		}
-		if (candidates == null || candidates.isEmpty()) {
+		if (turns == null || turns.isEmpty()) {
 			return null;
 		}
 		if (followUp == null || followUp.getBasedOnTurn() == null) {
 			return newTopic();
 		}
-		Map<String, Object> base = findCandidate(candidates, followUp.getBasedOnTurn());
+		Map<String, Object> base = findTurn(turns, followUp.getBasedOnTurn());
 		List<Map<String, String>> changes = changes(followUp.getChanges());
 		if (base == null || changes == null || changes.stream().anyMatch(c -> NEW_TOPIC.equals(c.get("type")))) {
 			return newTopic();
@@ -89,6 +90,11 @@ public final class FollowUpRouter {
 			decision.setRule("R-REFINE");
 			decision.setType("REFINE");
 			decision.setExecuted(reuseEnabled ? FollowUpDecision.EXECUTED_REUSE : FollowUpDecision.EXECUTED_FULL);
+			if (reuseEnabled && !Boolean.TRUE.equals(base.get("reusable"))) {
+				// 判断是修改，但那一轮的产物不够复用（没有选表或 SQL、太旧）：走完整流程，记下原因
+				decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
+				decision.setFallback("第 " + followUp.getBasedOnTurn() + " 轮不能复用：" + base.get("reason"));
+			}
 		}
 		return decision;
 	}
@@ -101,10 +107,10 @@ public final class FollowUpRouter {
 		return decision;
 	}
 
-	private static Map<String, Object> findCandidate(List<Map<String, Object>> candidates, int turnNo) {
-		for (Map<String, Object> candidate : candidates) {
-			if (candidate.get("turnNo") instanceof Number number && number.intValue() == turnNo) {
-				return candidate;
+	private static Map<String, Object> findTurn(List<Map<String, Object>> turns, int turnNo) {
+		for (Map<String, Object> turn : turns) {
+			if (turn.get("turnNo") instanceof Number number && number.intValue() == turnNo) {
+				return turn;
 			}
 		}
 		return null;

@@ -229,18 +229,22 @@ class ChatTurnMapperIntegrationTest {
 	}
 
 	@Test
-	void selectRecentReusable_onlyCompletedRecentTurnsWithSchemaAndSql_newestFirst() {
+	void selectCompletedIndex_listsCompletedTurnsWithTheirArtifactCounts() {
 		ChatTurn first = completedTurn("q1", "g1", true, true);
-		completedTurn("闲聊", "g2", false, false);
-		completedTurn("只有选表", "g3", true, false);
-		ChatTurn fourth = completedTurn("q4", "g4", true, true);
-		turnService.startTurn("s1", "1", "进行中", "g5");
+		ChatTurn chat = completedTurn("闲聊", "g2", false, false);
+		ChatTurn schemaOnly = completedTurn("只有选表", "g3", true, false);
+		turnService.startTurn("s1", "1", "进行中", "g4");
 
-		List<ChatTurn> turns = turnMapper.selectRecentReusable("s1", LocalDateTime.now().minusHours(1), 5);
-		assertThat(turns).extracting(ChatTurn::getId).containsExactly(fourth.getId(), first.getId());
+		List<com.alibaba.cloud.ai.dataagent.entity.ChatTurnIndexRow> rows = turnMapper.selectCompletedIndex("s1");
 
-		assertThat(turnMapper.selectRecentReusable("s1", LocalDateTime.now().minusHours(1), 1)).hasSize(1);
-		assertThat(turnMapper.selectRecentReusable("s1", LocalDateTime.now().plusMinutes(1), 5)).isEmpty();
+		assertThat(rows).extracting(com.alibaba.cloud.ai.dataagent.entity.ChatTurnIndexRow::getId)
+			.containsExactly(first.getId(), chat.getId(), schemaOnly.getId());
+		assertThat(rows.get(0).getTurnNo()).isEqualTo(1);
+		assertThat(rows.get(0).getFinishTime()).isNotNull();
+		assertThat(rows.get(0).getSchemaCount()).isEqualTo(1);
+		assertThat(rows.get(0).getSqlCount()).isEqualTo(1);
+		assertThat(rows.get(1).getSchemaCount()).isZero();
+		assertThat(rows.get(2).getSqlCount()).isZero();
 	}
 
 	@Test

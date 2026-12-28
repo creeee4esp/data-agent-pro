@@ -69,6 +69,12 @@
 
 # 输入数据
 
+## 多轮历史
+
+<conversation_history>
+{multi_turn}
+</conversation_history>
+
 ## 规范化查询
 
 <canonical_query>
@@ -86,9 +92,3 @@
 <evidence>
 {evidence}
 </evidence>
-
-## 多轮历史
-
-<conversation_history>
-{multi_turn}
-</conversation_history>

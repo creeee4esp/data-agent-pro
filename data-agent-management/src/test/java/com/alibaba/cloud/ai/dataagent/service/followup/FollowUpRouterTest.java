@@ -32,8 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class FollowUpRouterTest {
 
-	private static final List<Map<String, Object>> CANDIDATES = List.of(Map.of("turnNo", 1, "turnId", "turn-1"),
-			Map.of("turnNo", 3, "turnId", "turn-3"));
+	private static final List<Map<String, Object>> CANDIDATES = List.of(
+			Map.of("turnNo", 1, "turnId", "turn-1", "reusable", true),
+			Map.of("turnNo", 3, "turnId", "turn-3", "reusable", true));
 
 	private static QueryEnhanceOutputDTO.FollowUp followUp(Integer basedOn, String... changeTypes) {
 		QueryEnhanceOutputDTO.FollowUp followUp = new QueryEnhanceOutputDTO.FollowUp();
@@ -147,6 +148,19 @@ class FollowUpRouterTest {
 
 		assertEquals("REFINE", decision.getType());
 		assertEquals(FollowUpDecision.EXECUTED_FULL, decision.getExecuted());
+	}
+
+	@Test
+	void ruleRefine_baseTurnNotReusable_runsFullWithTheReason() {
+		List<Map<String, Object>> turns = List
+			.of(Map.of("turnNo", 2, "turnId", "turn-2", "reusable", false, "reason", "那一轮没有选表"));
+
+		FollowUpDecision decision = FollowUpRouter.decide(followUp(2, "ADD_FILTER"), turns, false, true);
+
+		assertEquals("R-REFINE", decision.getRule());
+		assertEquals("turn-2", decision.getParentTurnId());
+		assertEquals(FollowUpDecision.EXECUTED_FULL, decision.getExecuted());
+		assertEquals("第 2 轮不能复用：那一轮没有选表", decision.getFallback());
 	}
 
 	@Test

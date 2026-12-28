@@ -96,6 +96,8 @@ public class TurnReuseNode implements NodeAction {
 		else {
 			decision.setReused(reusedArtifacts(parent));
 			decision.setSkippedNodes(SKIPPED_NODES);
+			// 选表原因沿用依据的那一轮，记录器把它一起复制进本轮的 SCHEMA
+			rebuilt.schema().setSelectionReason(textOf(parent.get(ArtifactKind.SCHEMA, 0), "reason"));
 			result.put(TABLE_RELATION_OUTPUT, rebuilt.schema());
 			result.put(GENEGRATED_SEMANTIC_MODEL_PROMPT, rebuilt.semanticModelPrompt());
 			result.put(DB_DIALECT_TYPE, rebuilt.dialect());
@@ -109,6 +111,12 @@ public class TurnReuseNode implements NodeAction {
 		Flux<GraphResponse<StreamingOutput>> generator = FluxUtil.createStreamingGeneratorWithMessages(this.getClass(),
 				state, v -> result, Flux.just(ChatResponseUtil.createResponse(message)));
 		return Map.of(FOLLOW_UP_DECISION, generator);
+	}
+
+	private static String textOf(JsonNode node, String field) {
+		JsonNode value = node == null ? null : node.get(field);
+		return value != null && value.isTextual() && StringUtils.isNotBlank(value.asText()) ? value.asText().trim()
+				: null;
 	}
 
 	private static List<String> tableNames(TurnHistory.Entry entry) {
@@ -154,6 +162,14 @@ public class TurnReuseNode implements NodeAction {
 			changes.add(StringUtils.isBlank(change.get("value")) ? label : label + "：" + change.get("value"));
 		}
 		text.append("变化：").append(changes.isEmpty() ? "无（按同样的口径重新计算）" : String.join("；", changes)).append("\n");
+		String understanding = textOf(parent.get(ArtifactKind.QUERY, 0), "understanding");
+		if (understanding != null) {
+			text.append("第 ").append(turnNo).append(" 轮的理解：").append(understanding).append("\n");
+		}
+		String reason = textOf(parent.get(ArtifactKind.SCHEMA, 0), "reason");
+		if (reason != null) {
+			text.append("第 ").append(turnNo).append(" 轮的选表原因：").append(reason).append("\n");
+		}
 		JsonNode plan = parent.get(ArtifactKind.PLAN, 0);
 		if (plan != null) {
 			List<String> steps = new ArrayList<>();

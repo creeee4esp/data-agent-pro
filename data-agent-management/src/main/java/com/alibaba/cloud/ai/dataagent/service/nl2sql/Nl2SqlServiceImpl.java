@@ -24,6 +24,7 @@ import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.util.*;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.context.Context;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -173,8 +175,11 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 					String jsonContent = MarkdownParserUtil.extractText(content);
 					List<String> tableList;
 					try {
-						tableList = jsonParseUtil.tryConvertToObject(jsonContent, new TypeReference<List<String>>() {
-						});
+						JsonNode selection = jsonParseUtil.tryConvertToObject(jsonContent,
+								new TypeReference<JsonNode>() {
+								});
+						tableList = selectedTableNames(selection);
+						schemaDTO.setSelectionReason(selectionReason(selection));
 					}
 					catch (Exception e) {
 						// Some scenarios may prompt exceptions, such as:
@@ -203,6 +208,25 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 		}, flux -> flux.map(ChatResponseUtil::getText)
 			.collect(StringBuilder::new, StringBuilder::append)
 			.map(StringBuilder::toString));
+	}
+
+	/** 选表输出是 {"tables": [...], "reason": "..."}；兼容旧格式的纯数组 */
+	static List<String> selectedTableNames(JsonNode selection) {
+		JsonNode tables = selection == null ? null : selection.isArray() ? selection : selection.get("tables");
+		List<String> names = new ArrayList<>();
+		if (tables != null && tables.isArray()) {
+			tables.forEach(table -> {
+				if (table.isTextual() && !table.asText().isBlank()) {
+					names.add(table.asText());
+				}
+			});
+		}
+		return names;
+	}
+
+	static String selectionReason(JsonNode selection) {
+		JsonNode reason = selection == null || !selection.isObject() ? null : selection.get("reason");
+		return reason != null && reason.isTextual() && !reason.asText().isBlank() ? reason.asText().trim() : null;
 	}
 
 }

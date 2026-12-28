@@ -100,7 +100,8 @@ class LegacyChatMemoryMigratorIntegrationTest {
 
 		// 迁移出的轮次直接进入多轮历史
 		TurnHistory history = new TurnHistory(turnMapper, artifactMapper, new DataAgentProperties());
-		assertThat(history.format(history.completedAfter("s1", 0).get(1), true)).isEqualTo("第 2 轮问：Q2\n  计划：P2");
+		assertThat(history.format(history.completedAfter("s1", 0).get(1), TurnHistory.Detail.CONTEXT))
+			.isEqualTo("第 2 轮问：Q2\n  思路：P2");
 	}
 
 	@Test

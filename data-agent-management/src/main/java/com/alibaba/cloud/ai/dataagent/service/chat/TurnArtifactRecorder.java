@@ -88,7 +88,7 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		}
 		try {
 			switch (nodeId) {
-				case QUERY_ENHANCE_NODE -> recordFrameAndRoute(turnId, state);
+				case QUERY_ENHANCE_NODE -> recordQueryAndRoute(turnId, state);
 				case TURN_REUSE_NODE -> recordReuse(turnId, state);
 				case TABLE_RELATION_NODE -> recordSchema(turnId, state);
 				case PLANNER_NODE -> recordPlan(turnId, state);
@@ -111,29 +111,18 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		}
 	}
 
-	/** 问题改写的结果：FRAME 每轮都写；有路线时写 ROUTE，并把依据的轮次和类型写进 chat_turn（spec 6.3、6.4） */
-	private void recordFrameAndRoute(String turnId, Map<String, Object> state) {
+	/** 问题改写的结果：QUERY 每轮都写；有路线时写 ROUTE，并把依据的轮次和类型写进 chat_turn（spec 6.3、6.4） */
+	private void recordQueryAndRoute(String turnId, Map<String, Object> state) {
 		Object raw = state.get(QUERY_ENHANCE_NODE_OUTPUT);
 		if (raw == null) {
 			return;
 		}
 		QueryEnhanceOutputDTO output = LENIENT.convertValue(raw, QueryEnhanceOutputDTO.class);
-		QueryEnhanceOutputDTO.Frame frame = output.getFrame();
-		Map<String, Object> framePayload = new LinkedHashMap<>();
-		framePayload.put("resolvedQuery", output.getCanonicalQuery());
-		framePayload.put("metrics", frame == null ? List.of() : nullToEmpty(frame.getMetrics()));
-		framePayload.put("dimensions", frame == null ? List.of() : nullToEmpty(frame.getDimensions()));
-		framePayload.put("filters", frame == null ? List.of() : nullToEmpty(frame.getFilters()));
-		QueryEnhanceOutputDTO.TimeRange range = frame == null ? null : frame.getTimeRange();
-		Map<String, Object> timeRange = null;
-		if (range != null) {
-			timeRange = new LinkedHashMap<>();
-			timeRange.put("from", range.getFrom());
-			timeRange.put("to", range.getTo());
-		}
-		framePayload.put("timeRange", timeRange);
-		framePayload.put("compareTo", frame == null ? null : frame.getCompareTo());
-		artifactService.save(turnId, ArtifactKind.FRAME, 0, framePayload);
+		Map<String, Object> queryPayload = new LinkedHashMap<>();
+		queryPayload.put("resolvedQuery", output.getCanonicalQuery());
+		queryPayload.put("understanding",
+				StringUtils.isBlank(output.getUnderstanding()) ? null : output.getUnderstanding().trim());
+		artifactService.save(turnId, ArtifactKind.QUERY, 0, queryPayload);
 
 		Object decisionRaw = state.get(FOLLOW_UP_DECISION);
 		if (decisionRaw != null) {
@@ -169,10 +158,6 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		turnService.recordFollowUp(turnId, decision.getParentTurnId(), decision.getType());
 	}
 
-	private static List<String> nullToEmpty(List<String> values) {
-		return values == null ? List.of() : values;
-	}
-
 	private void recordSchema(String turnId, Map<String, Object> state) {
 		Object relation = state.get(TABLE_RELATION_OUTPUT);
 		if (relation == null) {
@@ -196,6 +181,7 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		Map<String, Object> payload = new LinkedHashMap<>();
 		payload.put("dialect", state.get(DB_DIALECT_TYPE));
 		payload.put("tables", tables);
+		payload.put("reason", StringUtils.isBlank(schema.getSelectionReason()) ? null : schema.getSelectionReason());
 		// 不存完整的 TABLE_RELATION_OUTPUT 和语义模型提示：复用时按表名从当前的表结构和语义模型重新生成，内容是新的，也不用重复存样例值
 		artifactService.save(turnId, ArtifactKind.SCHEMA, 0, payload);
 	}

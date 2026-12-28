@@ -136,7 +136,7 @@ class TurnArtifactRecorderTest {
 
 		Map<String, Object> payload = saved(ArtifactKind.SCHEMA, 0);
 		// 完整的选表结果和语义模型提示不存：复用时按表名重新生成
-		assertEquals(List.of("dialect", "tables"), List.copyOf(payload.keySet()));
+		assertEquals(List.of("dialect", "tables", "reason"), List.copyOf(payload.keySet()));
 		assertEquals("mysql", payload.get("dialect"));
 		List<Map<String, Object>> tables = (List<Map<String, Object>>) payload.get("tables");
 		assertEquals("trade_order", tables.get(0).get("name"));
@@ -267,25 +267,23 @@ class TurnArtifactRecorderTest {
 	}
 
 	private static final String ENHANCE_JSON = """
-			{"canonical_query":"统计 2025 年华东地区各月销售额","expanded_queries":["a"],
-			 "frame":{"metrics":["销售额"],"dimensions":["月份"],"filters":["地区 = 华东"],
-			          "time_range":{"from":"2025-01-01","to":"2025-12-31"},"compare_to":null},
+			{"understanding":"在第 1 轮基础上加华东条件","canonical_query":"统计 2025 年华东地区各月销售额","expanded_queries":["a"],
 			 "follow_up":{"based_on_turn":1,"changes":[{"type":"ADD_FILTER","value":"地区 = 华东"}],
 			              "needs_new_data":false,"about_previous_result":false}}
 			""";
 
 	@Test
 	@SuppressWarnings("unchecked")
-	void queryEnhance_recordsFrameWithResolvedQuery_andNoRouteWithoutDecision() throws Exception {
+	void queryEnhance_recordsQueryWithUnderstanding_andNoRouteWithoutDecision() throws Exception {
 		// 从 checkpoint 恢复后是 Map，也要能转换
 		Map<String, Object> output = MAPPER.readValue(ENHANCE_JSON, Map.class);
 
 		recorder.after(QUERY_ENHANCE_NODE, state(QUERY_ENHANCE_NODE_OUTPUT, output), CONFIG, 0L);
 
-		Map<String, Object> frame = saved(ArtifactKind.FRAME, 0);
-		assertEquals("统计 2025 年华东地区各月销售额", frame.get("resolvedQuery"));
-		assertEquals(List.of("地区 = 华东"), frame.get("filters"));
-		assertEquals(Map.of("from", "2025-01-01", "to", "2025-12-31"), frame.get("timeRange"));
+		Map<String, Object> query = saved(ArtifactKind.QUERY, 0);
+		assertEquals(List.of("resolvedQuery", "understanding"), List.copyOf(query.keySet()));
+		assertEquals("统计 2025 年华东地区各月销售额", query.get("resolvedQuery"));
+		assertEquals("在第 1 轮基础上加华东条件", query.get("understanding"));
 		verify(artifactService, never()).save(any(), eq(ArtifactKind.ROUTE), anyInt(), any());
 		verifyNoInteractions(turnService);
 	}
@@ -294,7 +292,7 @@ class TurnArtifactRecorderTest {
 	void queryEnhance_withDecision_recordsRouteAndTurnLineage() throws Exception {
 		QueryEnhanceOutputDTO output = MAPPER.readValue(ENHANCE_JSON, QueryEnhanceOutputDTO.class);
 		FollowUpDecision decision = FollowUpRouter.decide(output.getFollowUp(),
-				List.of(Map.of("turnNo", 1, "turnId", "turn-0")), false, true);
+				List.of(Map.of("turnNo", 1, "turnId", "turn-0", "reusable", true)), false, true);
 
 		recorder.after(QUERY_ENHANCE_NODE,
 				state(QUERY_ENHANCE_NODE_OUTPUT, output, FOLLOW_UP_DECISION, MAPPER.convertValue(decision, Map.class)),
@@ -358,15 +356,25 @@ class TurnArtifactRecorderTest {
 	}
 
 	@Test
-	void queryEnhanceWithoutFrame_stillRecordsResolvedQuery() throws Exception {
+	void queryEnhanceWithoutUnderstanding_stillRecordsResolvedQuery() throws Exception {
 		QueryEnhanceOutputDTO output = MAPPER.readValue("{\"canonical_query\":\"q\",\"expanded_queries\":[\"a\"]}",
 				QueryEnhanceOutputDTO.class);
 
 		recorder.after(QUERY_ENHANCE_NODE, state(QUERY_ENHANCE_NODE_OUTPUT, output), CONFIG, 0L);
 
-		Map<String, Object> frame = saved(ArtifactKind.FRAME, 0);
-		assertEquals("q", frame.get("resolvedQuery"));
-		assertEquals(List.of(), frame.get("metrics"));
+		Map<String, Object> query = saved(ArtifactKind.QUERY, 0);
+		assertEquals("q", query.get("resolvedQuery"));
+		assertEquals(null, query.get("understanding"));
+	}
+
+	@Test
+	void tableRelation_recordsTheSelectionReason() throws Exception {
+		SchemaDTO schema = MAPPER.readValue(SCHEMA_JSON, SchemaDTO.class);
+		schema.setSelectionReason("trade_order 有支付金额，pay_refund 有退款金额");
+
+		recorder.after(TABLE_RELATION_NODE, state(TABLE_RELATION_OUTPUT, schema), CONFIG, 0L);
+
+		assertEquals("trade_order 有支付金额，pay_refund 有退款金额", saved(ArtifactKind.SCHEMA, 0).get("reason"));
 	}
 
 }

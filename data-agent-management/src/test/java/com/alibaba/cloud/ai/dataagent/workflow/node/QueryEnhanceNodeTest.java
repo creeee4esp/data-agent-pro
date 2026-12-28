@@ -36,7 +36,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.EVIDENCE;
-import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_CANDIDATES;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_TURNS;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_DECISION;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_FORCED;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.INPUT_KEY;
@@ -181,43 +181,63 @@ class QueryEnhanceNodeTest {
 		return (QueryEnhanceOutputDTO) execution.finalResult().get(QUERY_ENHANCE_NODE_OUTPUT);
 	}
 
-	private static final String FOLLOW_UP_OUTPUT = "{\"canonical_query\":\"统计 2025 年华东地区各月销售额\",\"expanded_queries\":[\"a\"],"
-			+ "\"frame\":{\"metrics\":[\"销售额\"],\"filters\":[\"地区 = 华东\"]},"
+	private static final String FOLLOW_UP_OUTPUT = "{\"understanding\":\"在第 1 轮基础上加华东条件\","
+			+ "\"canonical_query\":\"统计 2025 年华东地区各月销售额\",\"expanded_queries\":[\"a\"],"
 			+ "\"follow_up\":{\"based_on_turn\":1,\"changes\":[{\"type\":\"ADD_FILTER\",\"value\":\"地区 = 华东\"}],"
 			+ "\"needs_new_data\":false,\"about_previous_result\":false}}";
 
-	private OverAllState followUpState(boolean forced, List<Map<String, Object>> candidates) {
+	private OverAllState followUpState(boolean forced, List<Map<String, Object>> turns) {
 		OverAllState state = createTestState();
-		state.registerKeyAndStrategy(FOLLOW_UP_CANDIDATES, new ReplaceStrategy());
+		state.registerKeyAndStrategy(FOLLOW_UP_TURNS, new ReplaceStrategy());
 		state.registerKeyAndStrategy(FOLLOW_UP_FORCED, new ReplaceStrategy());
 		state.registerKeyAndStrategy(FOLLOW_UP_DECISION, new ReplaceStrategy());
-		state.updateState(
-				Map.of(INPUT_KEY, "只看华东的", EVIDENCE, "e", FOLLOW_UP_CANDIDATES, candidates, FOLLOW_UP_FORCED, forced));
+		state.updateState(Map.of(INPUT_KEY, "只看华东的", EVIDENCE, "e", MULTI_TURN_CONTEXT, "第 1 轮问：2025 年各月的销售额是多少？",
+				FOLLOW_UP_TURNS, turns, FOLLOW_UP_FORCED, forced));
 		return state;
 	}
 
-	private static List<Map<String, Object>> oneCandidate() {
-		return List.of(Map.of("turnNo", 1, "turnId", "turn-a", "question", "2025 年各月的销售额是多少？", "tables",
-				List.of(Map.of("name", "trade_order", "columns", List.of("order_id", "pay_amount")))));
+	private static List<Map<String, Object>> oneTurn(boolean reusable) {
+		Map<String, Object> turn = new java.util.HashMap<>();
+		turn.put("turnNo", 1);
+		turn.put("turnId", "turn-a");
+		turn.put("reusable", reusable);
+		turn.put("reason", reusable ? null : "那一轮没有执行成功的 SQL");
+		return List.of(turn);
 	}
 
 	@Test
-	void apply_withCandidates_putsThemInPromptAndDecidesTheRoute() throws Exception {
+	void apply_followUp_readsOnlyTheHistoryAndDecidesTheRoute() throws Exception {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
 
-		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneCandidate())),
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneTurn(true))),
 				QUERY_ENHANCE_NODE_OUTPUT);
 
 		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
 		verify(llmService).callUser(prompt.capture());
-		assertTrue(prompt.getValue().contains("第 1 轮问：2025 年各月的销售额是多少？"));
-		assertTrue(prompt.getValue().contains("trade_order(order_id, pay_amount)"));
+		// 多轮历史在当前时间之前，轮次索引不进 prompt
+		String text = prompt.getValue();
+		assertTrue(text.indexOf("第 1 轮问：2025 年各月的销售额是多少？") < text.lastIndexOf("当前时间："));
+		assertTrue(!text.contains("turn-a") && !text.contains("追问候选"));
 		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
 		assertEquals("R-REFINE", decision.getRule());
 		assertEquals("turn-a", decision.getParentTurnId());
 		assertEquals(FollowUpDecision.EXECUTED_REUSE, decision.getExecuted());
-		assertEquals("地区 = 华东", output(execution).getFrame().getFilters().get(0));
+		assertEquals("在第 1 轮基础上加华东条件", output(execution).getUnderstanding());
+	}
+
+	@Test
+	void apply_baseTurnNotReusable_runsTheFullFlowWithTheReason() throws Exception {
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
+
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneTurn(false))),
+				QUERY_ENHANCE_NODE_OUTPUT);
+
+		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
+		assertEquals("REFINE", decision.getType());
+		assertEquals(FollowUpDecision.EXECUTED_FULL, decision.getExecuted());
+		assertEquals("第 1 轮不能复用：那一轮没有执行成功的 SQL", decision.getFallback());
 	}
 
 	@Test
@@ -226,7 +246,7 @@ class QueryEnhanceNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
 
-		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneCandidate())),
+		NodeExecution execution = execute(queryEnhanceNode.apply(followUpState(false, oneTurn(true))),
 				QUERY_ENHANCE_NODE_OUTPUT);
 
 		FollowUpDecision decision = (FollowUpDecision) execution.finalResult().get(FOLLOW_UP_DECISION);
@@ -248,7 +268,7 @@ class QueryEnhanceNodeTest {
 	}
 
 	@Test
-	void apply_withoutCandidates_writesNoDecision() throws Exception {
+	void apply_noCompletedTurns_writesNoDecision() throws Exception {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(FOLLOW_UP_OUTPUT)));
 
@@ -256,9 +276,6 @@ class QueryEnhanceNodeTest {
 				QUERY_ENHANCE_NODE_OUTPUT);
 
 		assertTrue(!execution.finalResult().containsKey(FOLLOW_UP_DECISION));
-		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-		verify(llmService).callUser(prompt.capture());
-		assertTrue(prompt.getValue().matches("(?s).*追问候选：\\s*\\(无\\)\\s*最新输入：只看华东的.*"));
 	}
 
 }

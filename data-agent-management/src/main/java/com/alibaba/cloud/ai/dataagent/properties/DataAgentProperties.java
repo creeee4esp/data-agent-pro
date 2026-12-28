@@ -117,13 +117,9 @@ public class DataAgentProperties {
 	public static class Turn {
 
 		/**
-		 * RESULT 产物最多保存几行；超过的部分只记行数（truncated = true）。第一版的多轮历史和追问只用列名和行数，
-		 * 行数据留给以后的"追问结果"和调试，所以默认只存少量
+		 * RESULT 产物最多保存几行；超过的部分只记行数（truncated = true）。多轮历史只给最近一轮带前几行，其余留给以后的"追问结果"和调试
 		 */
 		private int resultMaxRows = 20;
-
-		/** 多轮历史里最近几轮带上 SQL（更早的轮次只有口径、计划、用表和结果形状） */
-		private int contextSqlTurns = 3;
 
 	}
 
@@ -134,7 +130,7 @@ public class DataAgentProperties {
 	@Setter
 	public static class FollowUp {
 
-		/** 总开关。关闭后追问候选总是为空，所有问题都走完整流程 */
+		/** 总开关。关闭后不判断路线，所有问题都走完整流程 */
 		private boolean enabled = true;
 
 		/**
@@ -142,10 +138,7 @@ public class DataAgentProperties {
 		 */
 		private boolean reuseEnabled = true;
 
-		/** 追问候选最多几轮 */
-		private int candidateTurns = 5;
-
-		/** 完成时间超过这个时长的轮次不作为候选 */
+		/** 完成时间超过这个时长的轮次不能复用 */
 		private Duration maxAge = Duration.ofHours(24);
 
 	}

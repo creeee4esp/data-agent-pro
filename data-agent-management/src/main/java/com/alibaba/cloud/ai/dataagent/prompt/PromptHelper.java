@@ -307,18 +307,8 @@ public class PromptHelper {
 	 * @return 查询处理提示词
 	 */
 	public static String buildQueryEnhancePrompt(String multiTurn, String latestQuery, String evidence) {
-		return buildQueryEnhancePrompt(multiTurn, latestQuery, evidence, null);
-	}
-
-	/**
-	 * 构建查询处理提示词
-	 * @param followUpCandidates 格式化好的追问候选，没有时为 null 或 "(无)"
-	 */
-	public static String buildQueryEnhancePrompt(String multiTurn, String latestQuery, String evidence,
-			String followUpCandidates) {
 		Map<String, Object> params = new HashMap<>();
 		params.put("multi_turn", multiTurn != null ? multiTurn : "(无)");
-		params.put("follow_up_candidates", StringUtils.defaultIfBlank(followUpCandidates, "(无)"));
 		params.put("latest_query", latestQuery);
 		if (StringUtils.isEmpty(evidence))
 			params.put("evidence", "无");

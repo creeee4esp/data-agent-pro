@@ -27,7 +27,8 @@ public enum ArtifactKind {
 	STEERING,
 
 	/**
-	 * 选中的表：{"dialect", "tables": [{"name", "columns"}]}。复用时按表名重新生成表结构和语义模型提示，这里不存
+	 * 选中的表：{"dialect", "tables": [{"name", "columns"}],
+	 * "reason"}。复用时按表名重新生成表结构和语义模型提示，这里不存
 	 */
 	SCHEMA,
 
@@ -40,11 +41,8 @@ public enum ArtifactKind {
 	/** 闲聊回复、无法回答的原因：{"text"} */
 	ANSWER,
 
-	/**
-	 * 这一轮的分析口径（问题改写节点输出）：{"resolvedQuery", "metrics", "dimensions", "filters",
-	 * "timeRange", "compareTo"}
-	 */
-	FRAME,
+	/** 问题改写的结果和它对问题的理解：{"resolvedQuery", "understanding"} */
+	QUERY,
 
 	/**
 	 * 这一轮作为追问是怎么处理的：{"changes", "needsNewData", "aboutPreviousResult", "rule",

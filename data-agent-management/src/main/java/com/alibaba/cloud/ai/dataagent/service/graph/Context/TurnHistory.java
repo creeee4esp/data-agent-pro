@@ -28,25 +28,45 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 从问答轮次和产物读出已完成的轮次，并格式化成给模型看的文本（spec 5.4）。多轮历史和摘要共用这里，两处的轮次和格式因此一致。
+ * 从问答轮次和产物读出已完成的轮次，并把每一轮写成一张卡片给模型看（spec 5.4）。多轮历史和摘要共用这里，两处的轮次和格式因此一致。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class TurnHistory {
 
-	private static final int SQL_MAX_CHARS = 1500;
+	static final int UNDERSTANDING_MAX_CHARS = 100;
 
-	private static final int ANSWER_MAX_CHARS = 300;
+	static final int REASON_MAX_CHARS = 100;
+
+	static final int THOUGHT_MAX_CHARS = 150;
+
+	static final int SQL_MAX_CHARS = 1500;
+
+	static final int RESULT_ROWS_MAX_CHARS = 500;
+
+	static final int ANSWER_MAX_CHARS = 300;
+
+	/** 卡片的详细程度 */
+	public enum Detail {
+
+		/** 多轮历史里的轮次：带 SQL 和结果形状 */
+		CONTEXT,
+
+		/** 多轮历史里的最近一轮：再带前几行结果数据，用于"最高的那个月"这类指代 */
+		LATEST,
+
+		/** 交给摘要的轮次：不带 SQL 和结果数据 */
+		SUMMARY
+
+	}
 
 	private final ChatTurnMapper turnMapper;
 
@@ -86,13 +106,6 @@ public class TurnHistory {
 		return withArtifacts(turnMapper.selectCompletedAfter(sessionId, afterTurnNo));
 	}
 
-	/** 可以作为追问依据的轮次和它们的产物（见 {@link ChatTurnMapper#selectRecentReusable}），按轮次号排序。 */
-	public List<Entry> recentReusable(String sessionId, LocalDateTime finishedAfter, int limit) {
-		List<ChatTurn> turns = new ArrayList<>(turnMapper.selectRecentReusable(sessionId, finishedAfter, limit));
-		Collections.reverse(turns);
-		return withArtifacts(turns);
-	}
-
 	/** 指定轮次和它的产物；不存在时返回 null。 */
 	public Entry find(String turnId) {
 		ChatTurn turn = turnMapper.selectById(turnId);
@@ -124,56 +137,113 @@ public class TurnHistory {
 	}
 
 	/**
-	 * 一轮的文本。例如：
+	 * 一轮的卡片。每行只在有内容时出现，例如：
 	 *
 	 * <pre>
-	 * 第 1 轮问：2025 年各月的销售额是多少？（运行中补充：销售额要扣除退款）
-	 *   口径：统计 2025 年各月已支付订单的销售额（扣除退款）
-	 *   计划：按月统计 2025 年销售额（扣除退款）
-	 *   用表：trade_order、pay_refund
+	 * 第 3 轮问：只看6月以后的呢（在第 2 轮基础上修改）
+	 *   理解：沿用第 2 轮的华东和月度口径，"6月以后"指 2025-07 至 2025-12
+	 *   口径：统计 2025 年 7 月至 12 月华东地区各月的销售额
+	 *   选表：同第 2 轮
+	 *   思路：按省份关联大区筛选华东，按月汇总
 	 *   第 1 步 SQL：SELECT …
-	 *   第 1 步结果：12 行，列 month、sales
+	 *   第 1 步结果：6 行（stat_month, sales_amount）：2025-07 1207493.20；……
 	 * </pre>
-	 * @param withSql 是否带上 SQL（只有最近几轮带，控制长度）
 	 */
-	public String format(Entry entry, boolean withSql) {
+	public String format(Entry entry, Detail detail) {
+		ChatTurn turn = entry.turn();
 		StringBuilder text = new StringBuilder();
-		text.append("第 ").append(entry.turn().getTurnNo()).append(" 轮问：").append(entry.turn().getQuestion());
+		text.append("第 ").append(turn.getTurnNo()).append(" 轮问：").append(turn.getQuestion());
+		Integer parentNo = parentTurnNo(turn);
+		List<String> notes = new ArrayList<>();
+		if (parentNo != null) {
+			notes.add(relation(turn.getFollowUpType(), parentNo));
+		}
 		List<String> steering = steeringTexts(entry.get(ArtifactKind.STEERING, 0));
 		if (!steering.isEmpty()) {
-			text.append("（运行中补充：").append(String.join("；", steering)).append("）");
+			notes.add("运行中补充：" + String.join("；", steering));
 		}
-		JsonNode frame = entry.get(ArtifactKind.FRAME, 0);
-		if (frame != null && frame.hasNonNull("resolvedQuery")) {
-			line(text, "口径", frame.get("resolvedQuery").asText());
+		if (!notes.isEmpty()) {
+			text.append("（").append(String.join("；", notes)).append("）");
 		}
-		String plan = planText(entry.get(ArtifactKind.PLAN, 0));
-		if (StringUtils.isNotBlank(plan)) {
-			line(text, "计划", StringUtils.abbreviate(plan, properties.getMaxplanlength()));
+
+		JsonNode query = entry.get(ArtifactKind.QUERY, 0);
+		line(text, "理解", abbreviate(textOf(query, "understanding"), UNDERSTANDING_MAX_CHARS));
+		line(text, "口径", textOf(query, "resolvedQuery"));
+
+		JsonNode schema = entry.get(ArtifactKind.SCHEMA, 0);
+		if (parentNo != null && reusedParentSchema(entry)) {
+			// 复用的轮次，选表和原因都和依据的那一轮一样
+			line(text, "选表", "同第 " + parentNo + " 轮");
 		}
-		List<String> tables = tableNames(entry.get(ArtifactKind.SCHEMA, 0));
-		if (!tables.isEmpty()) {
-			line(text, "用表", String.join("、", tables));
+		else {
+			line(text, "选表", tables(schema));
+			line(text, "原因", abbreviate(textOf(schema, "reason"), REASON_MAX_CHARS));
 		}
+
+		line(text, "思路", thought(entry.get(ArtifactKind.PLAN, 0)));
+
 		Map<Integer, JsonNode> results = entry.steps(ArtifactKind.RESULT);
 		entry.steps(ArtifactKind.SQL).forEach((step, sql) -> {
-			if (withSql && sql.hasNonNull("sql")) {
-				line(text, "第 " + step + " 步 SQL", StringUtils.abbreviate(sql.get("sql").asText(), SQL_MAX_CHARS));
+			if (detail != Detail.SUMMARY) {
+				line(text, "第 " + step + " 步 SQL", abbreviate(oneLine(textOf(sql, "sql")), SQL_MAX_CHARS));
 			}
 			JsonNode result = results.get(step);
 			if (result != null) {
-				line(text, "第 " + step + " 步结果", resultShape(result));
+				line(text, "第 " + step + " 步结果", result(result, detail == Detail.LATEST));
 			}
 		});
-		JsonNode answer = entry.get(ArtifactKind.ANSWER, 0);
-		if (answer != null && answer.hasNonNull("text")) {
-			line(text, "回复", StringUtils.abbreviate(answer.get("text").asText(), ANSWER_MAX_CHARS));
-		}
+
+		line(text, "回复", abbreviate(textOf(entry.get(ArtifactKind.ANSWER, 0), "text"), ANSWER_MAX_CHARS));
 		return text.toString();
 	}
 
+	private Integer parentTurnNo(ChatTurn turn) {
+		if (StringUtils.isBlank(turn.getParentTurnId())) {
+			return null;
+		}
+		try {
+			ChatTurn parent = turnMapper.selectById(turn.getParentTurnId());
+			return parent == null ? null : parent.getTurnNo();
+		}
+		catch (RuntimeException e) {
+			log.warn("Failed to look up parent turn {}", turn.getParentTurnId(), e);
+			return null;
+		}
+	}
+
+	private static String relation(String followUpType, int parentNo) {
+		if ("EXTEND".equals(followUpType)) {
+			return "在第 " + parentNo + " 轮基础上补充数据";
+		}
+		if ("ABOUT_RESULT".equals(followUpType)) {
+			return "追问第 " + parentNo + " 轮的结果";
+		}
+		return "在第 " + parentNo + " 轮基础上修改";
+	}
+
+	/** 这一轮沿用了依据那一轮的选表（复用成功，没有兜底） */
+	private static boolean reusedParentSchema(Entry entry) {
+		JsonNode route = entry.get(ArtifactKind.ROUTE, 0);
+		return route != null && "REUSE".equals(route.path("executed").asText());
+	}
+
 	private static void line(StringBuilder text, String label, String value) {
-		text.append("\n  ").append(label).append("：").append(value);
+		if (StringUtils.isNotBlank(value)) {
+			text.append("\n  ").append(label).append("：").append(value);
+		}
+	}
+
+	private static String textOf(JsonNode node, String field) {
+		JsonNode value = node == null ? null : node.get(field);
+		return value != null && value.isTextual() ? value.asText().trim() : null;
+	}
+
+	private static String abbreviate(String value, int maxChars) {
+		return value == null ? null : StringUtils.abbreviate(value, maxChars);
+	}
+
+	private static String oneLine(String sql) {
+		return sql == null ? null : sql.replaceAll("\\s+", " ").trim();
 	}
 
 	private static List<String> steeringTexts(JsonNode steering) {
@@ -188,36 +258,61 @@ public class TurnHistory {
 		return texts;
 	}
 
-	/** 各步骤的 instruction 用"；"连起来；从旧聊天记忆迁移来的轮次只有一段 legacyText */
-	private static String planText(JsonNode plan) {
-		if (plan == null) {
-			return null;
+	/** 规划的整体思路；从旧聊天记忆迁移来的轮次只有一段 legacyText */
+	private String thought(JsonNode plan) {
+		String legacy = textOf(plan, "legacyText");
+		if (legacy != null) {
+			return abbreviate(legacy, properties.getMaxplanlength());
 		}
-		if (plan.hasNonNull("legacyText")) {
-			return plan.get("legacyText").asText();
-		}
-		List<String> steps = new ArrayList<>();
-		plan.path("steps").forEach(step -> {
-			// 报告步骤没有 instruction（JSON null），asText() 会得到 "null"
-			if (step.path("instruction").isTextual() && StringUtils.isNotBlank(step.path("instruction").asText())) {
-				steps.add(step.path("instruction").asText().trim());
-			}
-		});
-		return String.join("；", steps);
+		return abbreviate(textOf(plan, "thoughtProcess"), THOUGHT_MAX_CHARS);
 	}
 
-	private static List<String> tableNames(JsonNode schema) {
-		List<String> names = new ArrayList<>();
+	/** 表名(选中的列)，多张表用"；"分隔 */
+	private static String tables(JsonNode schema) {
+		List<String> tables = new ArrayList<>();
 		if (schema != null) {
-			schema.path("tables").forEach(table -> names.add(table.path("name").asText()));
+			schema.path("tables").forEach(table -> {
+				List<String> columns = new ArrayList<>();
+				table.path("columns").forEach(column -> columns.add(column.asText()));
+				tables.add(table.path("name").asText() + "(" + String.join(", ", columns) + ")");
+			});
 		}
-		return names;
+		return String.join("；", tables);
 	}
 
-	private static String resultShape(JsonNode result) {
+	/** "12 行（stat_month, sales_amount）"；withRows 时再带前几行数据，合计不超过 RESULT_ROWS_MAX_CHARS */
+	private static String result(JsonNode result, boolean withRows) {
 		List<String> columns = new ArrayList<>();
 		result.path("columns").forEach(column -> columns.add(column.asText()));
-		return result.path("rowCount").asInt() + " 行，列 " + String.join("、", columns);
+		int rowCount = result.path("rowCount").asInt();
+		StringBuilder text = new StringBuilder();
+		text.append(rowCount).append(" 行（").append(String.join(", ", columns)).append("）");
+		JsonNode rows = result.path("rows");
+		if (!withRows || !rows.isArray() || rows.isEmpty()) {
+			return text.toString();
+		}
+		List<String> lines = new ArrayList<>();
+		int length = 0;
+		boolean cut = false;
+		for (JsonNode row : rows) {
+			List<String> values = new ArrayList<>();
+			row.forEach(value -> values.add(value.isNull() ? "NULL" : value.asText()));
+			String line = String.join(" ", values);
+			if (length + line.length() > RESULT_ROWS_MAX_CHARS) {
+				cut = true;
+				break;
+			}
+			lines.add(line);
+			length += line.length() + 1;
+		}
+		if (lines.isEmpty()) {
+			return text.toString();
+		}
+		text.append("：").append(String.join("；", lines));
+		if (cut || lines.size() < rowCount) {
+			text.append("；……");
+		}
+		return text.toString();
 	}
 
 }

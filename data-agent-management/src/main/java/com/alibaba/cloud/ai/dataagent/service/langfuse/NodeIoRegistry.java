@@ -73,7 +73,7 @@ public final class NodeIoRegistry {
 				new NodeIo(List.of(INPUT_KEY, AGENT_ID, MULTI_TURN_CONTEXT), List.of(EVIDENCE)));
 
 		registry.put(QUERY_ENHANCE_NODE,
-				new NodeIo(List.of(INPUT_KEY, EVIDENCE, MULTI_TURN_CONTEXT, FOLLOW_UP_CANDIDATES, FOLLOW_UP_FORCED),
+				new NodeIo(List.of(INPUT_KEY, EVIDENCE, MULTI_TURN_CONTEXT, FOLLOW_UP_TURNS, FOLLOW_UP_FORCED),
 						List.of(QUERY_ENHANCE_NODE_OUTPUT, FOLLOW_UP_DECISION)));
 
 		// 无 LLM 调用：按依据那一轮的表名重新生成选表状态；还原失败时只改写 FOLLOW_UP_DECISION

@@ -27,6 +27,10 @@ import java.util.List;
 @NoArgsConstructor
 public class QueryEnhanceOutputDTO {
 
+	@JsonProperty("understanding")
+	@JsonPropertyDescription("对问题的理解，不超过 100 字：指代怎么消解、用了哪条业务知识、口径怎么定")
+	private String understanding;
+
 	// 经LLM重写后的 规范化查询
 	@JsonProperty("canonical_query")
 	@JsonPropertyDescription("对用户最终意图的单一、清晰的重写，包含绝对时间和解析后的业务术语")
@@ -37,62 +41,23 @@ public class QueryEnhanceOutputDTO {
 	@JsonPropertyDescription("基于完整信息的扩展问题表述")
 	private List<String> expandedQueries;
 
-	@JsonProperty("frame")
-	@JsonPropertyDescription("canonical_query 的分析框架：指标、维度、过滤条件、时间范围、对比基准")
-	private Frame frame;
-
 	@JsonProperty("follow_up")
-	@JsonPropertyDescription("相对追问候选中某一轮的变化；追问候选为(无)时为 null")
+	@JsonPropertyDescription("相对之前某一轮的变化；多轮历史为(无)时为 null")
 	private FollowUp followUp;
-
-	@Data
-	@NoArgsConstructor
-	public static class Frame {
-
-		@JsonPropertyDescription("要计算的指标")
-		private List<String> metrics;
-
-		@JsonPropertyDescription("分组维度")
-		private List<String> dimensions;
-
-		@JsonPropertyDescription("过滤条件，每条一句话，例如“地区 = 华东”")
-		private List<String> filters;
-
-		@JsonProperty("time_range")
-		@JsonPropertyDescription("时间范围，使用绝对日期；没有时为 null")
-		private TimeRange timeRange;
-
-		@JsonProperty("compare_to")
-		@JsonPropertyDescription("对比基准，例如“2024 年同期”；没有时为 null")
-		private String compareTo;
-
-	}
-
-	@Data
-	@NoArgsConstructor
-	public static class TimeRange {
-
-		@JsonPropertyDescription("开始日期，yyyy-MM-dd")
-		private String from;
-
-		@JsonPropertyDescription("结束日期（含），yyyy-MM-dd")
-		private String to;
-
-	}
 
 	@Data
 	@NoArgsConstructor
 	public static class FollowUp {
 
 		@JsonProperty("based_on_turn")
-		@JsonPropertyDescription("所依据的候选轮次号；与候选都无关或拿不准时为 null")
+		@JsonPropertyDescription("所依据的轮次号；与之前的轮次都无关或拿不准时为 null")
 		private Integer basedOnTurn;
 
 		@JsonPropertyDescription("相对那一轮的变化；没有变化时为空数组")
 		private List<Change> changes;
 
 		@JsonProperty("needs_new_data")
-		@JsonPropertyDescription("是否明显需要候选所列的表以外的数据")
+		@JsonPropertyDescription("是否明显需要那一轮选表以外的数据")
 		private Boolean needsNewData;
 
 		@JsonProperty("about_previous_result")

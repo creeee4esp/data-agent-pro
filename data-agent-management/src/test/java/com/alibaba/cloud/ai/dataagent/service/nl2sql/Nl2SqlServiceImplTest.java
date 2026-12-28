@@ -22,7 +22,6 @@ import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Scope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -205,6 +204,20 @@ class Nl2SqlServiceImplTest {
 				Arguments.of("multiple blocks", "```sql\nSELECT 1\n```\ntext\n```sql\nSELECT 2\n```", "SELECT 1"));
 	}
 
+	@Test
+	void selectionParsing_acceptsTheObjectFormatAndTheOldArray() throws Exception {
+		com.fasterxml.jackson.databind.ObjectMapper mapper = com.alibaba.cloud.ai.dataagent.util.JsonUtil
+			.getObjectMapper();
+		com.fasterxml.jackson.databind.JsonNode object = mapper
+			.readTree("{\"tables\":[\"orders\",\"\",3,\"items\"],\"reason\":\" orders 有金额 \"}");
+		com.fasterxml.jackson.databind.JsonNode array = mapper.readTree("[\"orders\"]");
+
+		assertThat(Nl2SqlServiceImpl.selectedTableNames(object)).containsExactly("orders", "items");
+		assertThat(Nl2SqlServiceImpl.selectionReason(object)).isEqualTo("orders 有金额");
+		assertThat(Nl2SqlServiceImpl.selectedTableNames(array)).containsExactly("orders");
+		assertThat(Nl2SqlServiceImpl.selectionReason(array)).isNull();
+	}
+
 	/** 选表结果在流结束后才解析（解析失败会调用模型修复），要在调用 fineSelect 时的节点上下文里执行。 */
 	@Test
 	void fineSelect_parseCallbackRunsUnderCallerContext() throws Exception {
@@ -212,7 +225,7 @@ class Nl2SqlServiceImplTest {
 		AtomicReference<Span> seen = new AtomicReference<>();
 		when(jsonParseUtil.tryConvertToObject(anyString(), any(TypeReference.class))).thenAnswer(inv -> {
 			seen.set(Span.current());
-			return List.of("orders");
+			return com.alibaba.cloud.ai.dataagent.util.JsonUtil.getObjectMapper().readTree("[\"orders\"]");
 		});
 		SchemaDTO schema = new SchemaDTO();
 		schema.setTable(new ArrayList<>());

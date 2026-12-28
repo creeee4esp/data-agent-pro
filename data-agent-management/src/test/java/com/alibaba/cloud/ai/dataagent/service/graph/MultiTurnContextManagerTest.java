@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -71,9 +72,15 @@ class MultiTurnContextManagerTest {
 			List<String> ids = invocation.getArgument(0);
 			return artifacts.stream().filter(a -> ids.contains(a.getTurnId())).toList();
 		});
-		contextManager = new MultiTurnContextManager(properties, summaryService,
-				new TurnHistory(turnMapper, artifactMapper, properties));
+		when(turnMapper.selectById(anyString())).thenAnswer(invocation -> turns.stream()
+			.filter(t -> t.getId().equals(invocation.getArgument(0)))
+			.findFirst()
+			.orElse(null));
+		history = new TurnHistory(turnMapper, artifactMapper, properties);
+		contextManager = new MultiTurnContextManager(properties, summaryService, history);
 	}
+
+	private TurnHistory history;
 
 	private void turn(int turnNo, String question) {
 		turns.add(ChatTurn.builder()
@@ -95,13 +102,17 @@ class MultiTurnContextManagerTest {
 			.build());
 	}
 
-	/** 一轮完整的数据分析：计划、用表、一步 SQL 和结果 */
+	/** 一轮完整的数据分析：理解、口径、选表和原因、思路、一步 SQL 和结果 */
 	private void analysisTurn(int turnNo) {
 		turn(turnNo, "Q" + turnNo);
-		artifact(turnNo, "PLAN", 0, "{\"steps\":[{\"step\":1,\"instruction\":\"P" + turnNo + "\"}]}");
-		artifact(turnNo, "SCHEMA", 0, "{\"tables\":[{\"name\":\"trade_order\",\"columns\":[\"id\"]}]}");
-		artifact(turnNo, "SQL", 1, "{\"sql\":\"SELECT " + turnNo + "\"}");
-		artifact(turnNo, "RESULT", 1, "{\"columns\":[\"month\",\"sales\"],\"rowCount\":12}");
+		artifact(turnNo, "QUERY", 0, "{\"resolvedQuery\":\"R" + turnNo + "\",\"understanding\":\"U" + turnNo + "\"}");
+		artifact(turnNo, "PLAN", 0, "{\"thoughtProcess\":\"T" + turnNo
+				+ "\",\"steps\":[{\"step\":1,\"instruction\":\"不进卡片\"},{\"step\":2,\"instruction\":null}]}");
+		artifact(turnNo, "SCHEMA", 0,
+				"{\"tables\":[{\"name\":\"trade_order\",\"columns\":[\"id\",\"pay_amount\"]}],\"reason\":\"有支付金额\"}");
+		artifact(turnNo, "SQL", 1, "{\"sql\":\"SELECT " + turnNo + "\\n  FROM trade_order\"}");
+		artifact(turnNo, "RESULT", 1, "{\"columns\":[\"month\",\"sales\"],\"rowCount\":12,"
+				+ "\"rows\":[[\"2025-01\",\"10\"],[\"2025-02\",null]]}");
 	}
 
 	private static ChatContextSummary summary(String text, int coveredUntilTurnNo) {
@@ -119,22 +130,23 @@ class MultiTurnContextManagerTest {
 	}
 
 	@Test
-	void formatsTheWholeTurn() {
+	void formatsTheLatestTurnAsAFullCardWithResultRows() {
 		analysisTurn(1);
 		artifact(1, "STEERING", 0, "{\"items\":[{\"seq\":1,\"text\":\"扣掉退款\"},{\"seq\":2,\"text\":\"按月\"}]}");
-		artifact(1, "FRAME", 0, "{\"resolvedQuery\":\"统计 2025 年各月销售额（扣除退款）\"}");
 		artifact(1, "RESULT", 2, "{\"columns\":[\"x\"],\"rowCount\":3}");
 		artifact(1, "SQL", 2, "{\"sql\":\"SELECT 2\"}");
 
 		assertEquals("""
 				第 1 轮问：Q1（运行中补充：扣掉退款；按月）
-				  口径：统计 2025 年各月销售额（扣除退款）
-				  计划：P1
-				  用表：trade_order
-				  第 1 步 SQL：SELECT 1
-				  第 1 步结果：12 行，列 month、sales
+				  理解：U1
+				  口径：R1
+				  选表：trade_order(id, pay_amount)
+				  原因：有支付金额
+				  思路：T1
+				  第 1 步 SQL：SELECT 1 FROM trade_order
+				  第 1 步结果：12 行（month, sales）：2025-01 10；2025-02 NULL；……
 				  第 2 步 SQL：SELECT 2
-				  第 2 步结果：3 行，列 x""", contextManager.buildContext(SESSION));
+				  第 2 步结果：3 行（x）""", contextManager.buildContext(SESSION));
 	}
 
 	@Test
@@ -146,19 +158,53 @@ class MultiTurnContextManagerTest {
 	}
 
 	@Test
-	void onlyTheMostRecentTurnsCarrySql() {
-		for (int i = 1; i <= 5; i++) {
+	void everyRawTurnCarriesSql_onlyTheLatestCarriesResultRows() {
+		for (int i = 1; i <= 3; i++) {
 			analysisTurn(i);
 		}
 
 		String context = contextManager.buildContext(SESSION);
 
-		assertFalse(context.contains("SELECT 1"));
-		assertFalse(context.contains("SELECT 2"));
-		assertTrue(context.contains("SELECT 3"));
-		assertTrue(context.contains("SELECT 5"));
-		// 没带 SQL 的轮次仍然有结果形状
-		assertTrue(context.contains("第 1 轮问：Q1\n  计划：P1\n  用表：trade_order\n  第 1 步结果：12 行"));
+		assertTrue(context.contains("SELECT 1 FROM trade_order"));
+		assertTrue(context.contains("第 1 步结果：12 行（month, sales）\n第 2 轮问"));
+		assertTrue(context.endsWith("第 1 步结果：12 行（month, sales）：2025-01 10；2025-02 NULL；……"));
+	}
+
+	@Test
+	void reusedTurn_pointsToItsBaseTurnInsteadOfRepeatingTheTables() {
+		analysisTurn(1);
+		analysisTurn(2);
+		turns.get(1).setParentTurnId("t1");
+		turns.get(1).setFollowUpType("REFINE");
+		artifact(2, "ROUTE", 0, "{\"rule\":\"R-REFINE\",\"executed\":\"REUSE\"}");
+
+		String context = contextManager.buildContext(SESSION);
+
+		assertTrue(context.contains("第 2 轮问：Q2（在第 1 轮基础上修改）\n  理解：U2\n  口径：R2\n  选表：同第 1 轮\n  思路：T2"));
+	}
+
+	@Test
+	void extendTurn_keepsItsOwnTables() {
+		analysisTurn(1);
+		analysisTurn(2);
+		turns.get(1).setParentTurnId("t1");
+		turns.get(1).setFollowUpType("EXTEND");
+		artifact(2, "ROUTE", 0, "{\"rule\":\"R-EXTEND\",\"executed\":\"FULL\"}");
+
+		String context = contextManager.buildContext(SESSION);
+
+		assertTrue(context.contains("第 2 轮问：Q2（在第 1 轮基础上补充数据）"));
+		assertTrue(context.contains("第 2 轮问：Q2（在第 1 轮基础上补充数据）\n  理解：U2\n  口径：R2\n  选表：trade_order(id, pay_amount)"));
+	}
+
+	@Test
+	void summaryCard_dropsSqlAndResultRows() {
+		analysisTurn(1);
+
+		String card = history.format(history.completedAfter(SESSION, 0).get(0), TurnHistory.Detail.SUMMARY);
+
+		assertFalse(card.contains("SELECT"));
+		assertTrue(card.endsWith("思路：T1\n  第 1 步结果：12 行（month, sales）"));
 	}
 
 	@Test
@@ -205,7 +251,7 @@ class MultiTurnContextManagerTest {
 		turn(1, "旧问题");
 		artifact(1, "PLAN", 0, "{\"legacyText\":\"旧计划\"}");
 
-		assertEquals("第 1 轮问：旧问题\n  计划：旧计划", contextManager.buildContext(SESSION));
+		assertEquals("第 1 轮问：旧问题\n  思路：旧计划", contextManager.buildContext(SESSION));
 	}
 
 	@Test

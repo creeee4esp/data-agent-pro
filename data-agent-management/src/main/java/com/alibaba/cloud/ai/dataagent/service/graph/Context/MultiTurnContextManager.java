@@ -42,10 +42,10 @@ public class MultiTurnContextManager {
 	private final TurnHistory turnHistory;
 
 	/**
-	 * 组装多轮上下文：最新摘要 + 摘要之后的原文。
+	 * 组装多轮上下文：最新摘要 + 摘要之后的原文卡片（spec 5.4）。
 	 * <p>
-	 * 原文最多取最近 {@code maxRawTurns} 轮，其中只有最近 {@code turn.context-sql-turns} 轮带
-	 * SQL；摘要落后（失败或还没跑完）时， 中间没被摘要覆盖、也放不进原文的轮次省略，并注明省略了哪几轮。
+	 * 原文最多取最近 {@code maxRawTurns}
+	 * 轮，最近一轮带前几行结果数据；摘要落后（失败或还没跑完）时，中间没被摘要覆盖、也放不进原文的轮次省略，并注明省略了哪几轮。
 	 * @param sessionId 会话 ID（conversationId）
 	 */
 	public String buildContext(String sessionId) {
@@ -67,9 +67,9 @@ public class MultiTurnContextManager {
 					+ " 轮尚未纳入摘要，已省略）");
 		}
 		List<TurnHistory.Entry> raw = entries.subList(from, entries.size());
-		int withSqlFrom = raw.size() - properties.getTurn().getContextSqlTurns();
 		for (int i = 0; i < raw.size(); i++) {
-			parts.add(turnHistory.format(raw.get(i), i >= withSqlFrom));
+			parts.add(turnHistory.format(raw.get(i),
+					i == raw.size() - 1 ? TurnHistory.Detail.LATEST : TurnHistory.Detail.CONTEXT));
 		}
 		return parts.isEmpty() ? EMPTY : String.join("\n", parts);
 	}

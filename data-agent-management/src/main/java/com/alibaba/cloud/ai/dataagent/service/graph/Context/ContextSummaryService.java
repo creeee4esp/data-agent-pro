@@ -174,8 +174,8 @@ public class ContextSummaryService {
 	private String requestSummary(String oldSummary, int covered, List<TurnHistory.Entry> turns, int end) {
 		StringBuilder text = new StringBuilder();
 		for (TurnHistory.Entry turn : turns) {
-			// 摘要不需要 SQL：只保留口径、计划、用表和结果形状
-			text.append(turnHistory.format(turn, false)).append("\n\n");
+			// 摘要不需要 SQL 和结果数据
+			text.append(turnHistory.format(turn, TurnHistory.Detail.SUMMARY)).append("\n\n");
 		}
 		Map<String, Object> params = new HashMap<>();
 		params.put("old_summary", StringUtils.hasText(oldSummary) ? oldSummary : "无");

@@ -24,7 +24,6 @@ import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
-import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates;
 import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
 import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpRouter;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
@@ -62,12 +61,13 @@ public class QueryEnhanceNode implements NodeAction {
 
 		String evidence = StateUtil.getStringValue(state, EVIDENCE);
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
-		List<Map<String, Object>> candidates = candidates(state);
+		List<Map<String, Object>> turns = turnIndex(state);
 		boolean forced = StateUtil.getObjectValue(state, FOLLOW_UP_FORCED, Boolean.class, false);
 
-		// 构建查询处理提示
-		String prompt = PromptHelper.appendSteering(PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence,
-				FollowUpCandidates.format(candidates)), StateUtil.getSteeringTexts(state));
+		// 构建查询处理提示：模型只看多轮历史，能不能复用由代码按轮次索引判断（spec 6.2）
+		String prompt = PromptHelper.appendSteering(
+				PromptHelper.buildQueryEnhancePrompt(multiTurn, userInput, evidence),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Built query enhance prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行查询处理
@@ -79,13 +79,12 @@ public class QueryEnhanceNode implements NodeAction {
 						ChatResponseUtil.createPureResponse(TextType.JSON.getStartSign())),
 				Flux.just(ChatResponseUtil.createPureResponse(TextType.JSON.getEndSign()),
 						ChatResponseUtil.createResponse("\n问题增强完成！")),
-				output -> handleQueryEnhance(output, candidates, forced));
+				output -> handleQueryEnhance(output, turns, forced));
 
 		return Map.of(QUERY_ENHANCE_NODE_OUTPUT, generator);
 	}
 
-	private Map<String, Object> handleQueryEnhance(String llmOutput, List<Map<String, Object>> candidates,
-			boolean forced) {
+	private Map<String, Object> handleQueryEnhance(String llmOutput, List<Map<String, Object>> turns, boolean forced) {
 		// 获取处理结果
 		String enhanceResult = MarkdownParserUtil.extractRawText(llmOutput.trim());
 		log.debug("Query enhance result: {}", enhanceResult);
@@ -102,8 +101,8 @@ public class QueryEnhanceNode implements NodeAction {
 
 		if (queryEnhanceOutputDTO == null)
 			return Map.of();
-		// 路线由代码规则决定（spec 6.4）；没有候选、也不是 forceNew 时不记录路线
-		FollowUpDecision decision = FollowUpRouter.decide(queryEnhanceOutputDTO.getFollowUp(), candidates, forced,
+		// 路线由代码规则决定（spec 6.4）；会话里还没有已完成的轮次、也不是 forceNew 时不记录路线
+		FollowUpDecision decision = FollowUpRouter.decide(queryEnhanceOutputDTO.getFollowUp(), turns, forced,
 				properties.getFollowUp().isReuseEnabled());
 		if (decision != null) {
 			log.info("Follow-up route: rule={}, type={}, basedOnTurn={}, executed={}", decision.getRule(),
@@ -115,8 +114,8 @@ public class QueryEnhanceNode implements NodeAction {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static List<Map<String, Object>> candidates(OverAllState state) {
-		Object value = state.value(FOLLOW_UP_CANDIDATES).orElse(null);
+	private static List<Map<String, Object>> turnIndex(OverAllState state) {
+		Object value = state.value(FOLLOW_UP_TURNS).orElse(null);
 		return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
 	}
 

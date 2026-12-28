@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.mapper;
 
 import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurnIndexRow;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -76,17 +77,17 @@ public interface ChatTurnMapper {
 	int countCompletedAfter(@Param("sessionId") String sessionId, @Param("afterTurnNo") int afterTurnNo);
 
 	/**
-	 * 追问候选（spec 6.2）：finishedAfter 之后完成、有 SCHEMA 和至少一条 SQL 产物的轮次，最近的在前，最多 limit 个。
+	 * 会话里所有已完成轮次的索引（spec 6.2）：轮次号、完成时间，以及有没有 SCHEMA 和 SQL 产物，按轮次号排序。
 	 */
 	@Select("""
-			SELECT t.* FROM chat_turn t
-			WHERE t.session_id = #{sessionId} AND t.status = 'COMPLETED' AND t.finish_time >= #{finishedAfter}
-			  AND EXISTS (SELECT 1 FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SCHEMA')
-			  AND EXISTS (SELECT 1 FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SQL')
-			ORDER BY t.turn_no DESC LIMIT #{limit}
+			SELECT t.id, t.turn_no, t.finish_time,
+			  (SELECT COUNT(*) FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SCHEMA') AS schema_count,
+			  (SELECT COUNT(*) FROM chat_turn_artifact a WHERE a.turn_id = t.id AND a.kind = 'SQL') AS sql_count
+			FROM chat_turn t
+			WHERE t.session_id = #{sessionId} AND t.status = 'COMPLETED'
+			ORDER BY t.turn_no
 			""")
-	List<ChatTurn> selectRecentReusable(@Param("sessionId") String sessionId,
-			@Param("finishedAfter") LocalDateTime finishedAfter, @Param("limit") int limit);
+	List<ChatTurnIndexRow> selectCompletedIndex(@Param("sessionId") String sessionId);
 
 	/** 记录追问路线：依据的轮次和类型（spec 4.2，这两项只存在这里）。 */
 	@Update("UPDATE chat_turn SET parent_turn_id = #{parentTurnId}, follow_up_type = #{followUpType} WHERE id = #{id}")

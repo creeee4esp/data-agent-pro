@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.dto.schema;
 
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -36,10 +37,15 @@ public class SchemaDTO {
 	/** JOIN 提示（外键多跳补全的路径，每条形如 a.x = b.y）；未开启补全时为空。 */
 	private List<String> joinHints;
 
+	/** 选表节点给出的选表原因（为什么选这些表、怎么关联），写进 SCHEMA 产物，供后面的轮次参考；没有时为空。 */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private String selectionReason;
+
 	@Override
 	public String toString() {
 		return "SchemaDTO{" + "name='" + name + '\'' + ", description='" + description + '\'' + ", tableCount="
-				+ tableCount + ", table=" + table + ", foreignKeys=" + foreignKeys + ", joinHints=" + joinHints + '}';
+				+ tableCount + ", table=" + table + ", foreignKeys=" + foreignKeys + ", joinHints=" + joinHints
+				+ ", selectionReason='" + selectionReason + '\'' + '}';
 	}
 
 }

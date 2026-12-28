@@ -98,7 +98,7 @@ class GraphServiceImplTest {
 				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener,
 				new InMemoryRunControlRegistry(), new com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties(),
 				mock(com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter.class), turnService,
-				sessionTitleService, mock(com.alibaba.cloud.ai.dataagent.service.followup.FollowUpCandidates.class));
+				sessionTitleService, mock(com.alibaba.cloud.ai.dataagent.service.followup.FollowUpTurns.class));
 	}
 
 	private void stubStreamDependencies() {
