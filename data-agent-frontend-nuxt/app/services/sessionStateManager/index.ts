@@ -39,6 +39,8 @@ export interface SessionRuntimeState {
   htmlReportSize: number;
   /** Markdown 报告内容 */
   markdownReportContent: string;
+  /** 当前这一轮问答的 ID（TURN_STARTED 事件给出）；同一轮的恢复、审批沿用它 */
+  turnId: string | null;
 }
 
 /**
@@ -64,6 +66,7 @@ export function useSessionStateManager() {
         htmlReportContent: '',
         htmlReportSize: 0,
         markdownReportContent: '',
+        turnId: null,
       });
     }
     return sessionStates.value.get(sessionId)!;

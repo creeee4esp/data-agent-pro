@@ -32,6 +32,9 @@ public final class Constant {
 
 	public static final String DATASOURCE_ID = "datasourceId";
 
+	/** 本轮的轮次ID（chat_turn.id），新问题开始时写入状态，回退分叉会随状态复制 */
+	public static final String TURN_ID = "TURN_ID";
+
 	public static final String MULTI_TURN_CONTEXT = "MULTI_TURN_CONTEXT";
 
 	public static final String RESULT = "result";

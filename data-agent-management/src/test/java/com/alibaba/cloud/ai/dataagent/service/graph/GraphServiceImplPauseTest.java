@@ -101,6 +101,8 @@ class GraphServiceImplPauseTest {
 
 	private GraphServiceImpl graphService;
 
+	private com.alibaba.cloud.ai.dataagent.service.chat.TurnService turnService;
+
 	@BeforeEach
 	void setUp() throws Exception {
 		compiledGraph = mock(CompiledGraph.class);
@@ -117,9 +119,11 @@ class GraphServiceImplPauseTest {
 
 		StateGraph stateGraph = mock(StateGraph.class);
 		when(stateGraph.compile(any())).thenReturn(compiledGraph);
+		turnService = TurnServiceMocks.stub();
 		graphService = new GraphServiceImpl(stateGraph, CompileConfig.builder().build(), checkpointSaver, executor,
 				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener, registry, properties,
-				mock(RewindRouter.class));
+				mock(RewindRouter.class), turnService,
+				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class));
 	}
 
 	@AfterEach
@@ -140,13 +144,15 @@ class GraphServiceImplPauseTest {
 		return output;
 	}
 
-	/** 订阅 sink，记下收到的每个事件；第一个事件到达时放行 latch。 */
+	/** 订阅 sink，记下收到的每个事件；第一个节点输出到达时放行 latch（开头的 TURN_STARTED 不算）。 */
 	private static List<GraphNodeResponse> collect(Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink,
 			CountDownLatch firstEvent, CountDownLatch completed) {
 		List<GraphNodeResponse> events = new CopyOnWriteArrayList<>();
 		sink.asFlux().subscribe(sse -> {
 			events.add(sse.data());
-			firstEvent.countDown();
+			if (sse.data() == null || sse.data().getEventType() != GraphEventType.TURN_STARTED) {
+				firstEvent.countDown();
+			}
 		}, e -> completed.countDown(), completed::countDown);
 		return events;
 	}
@@ -194,6 +200,7 @@ class GraphServiceImplPauseTest {
 		assertEquals("SqlGenerateNode-1", paused.getStepId());
 		assertTrue(events.get(events.size() - 1).isComplete(), events.toString());
 		assertTrue(registry.findPaused(threadId).isPresent());
+		verify(turnService).paused(threadId);
 		verify(checkpointSaver, never()).release(any(RunnableConfig.class));
 		verify(multiTurnContextManager, never()).discardPending(anyString());
 		verify(multiTurnContextManager, never()).finishTurn(anyString());
@@ -444,6 +451,8 @@ class GraphServiceImplPauseTest {
 		assertEquals("old", config.getValue().threadId().orElseThrow());
 		verify(multiTurnContextManager).discardPending("conv-old");
 		verify(nodeTracingLifecycleListener).finishThread("old");
+		verify(turnService).expired("old");
+		verify(turnService, never()).expired("fresh");
 		assertFalse(registry.findPaused("old").isPresent());
 		assertTrue(registry.findPaused("fresh").isPresent());
 	}

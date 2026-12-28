@@ -33,6 +33,9 @@ public enum GraphEventType {
 	 * 恢复开始：nodeName 是从哪个节点重跑，stepId 是前端从哪一步开始删（含，可空），text 是回退原因（不回退时为空），threadId 是之后使用的
 	 * threadId（回退时会换成新的）
 	 */
-	RESUMED
+	RESUMED,
+
+	/** 新问题创建了轮次：turnId、turnNo 有值。前端之后保存这一轮的消息时带上 turnId */
+	TURN_STARTED
 
 }

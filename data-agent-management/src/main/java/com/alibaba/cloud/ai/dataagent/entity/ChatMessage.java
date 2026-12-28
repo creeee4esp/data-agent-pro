@@ -34,6 +34,8 @@ public class ChatMessage {
 
 	private String sessionId;
 
+	private String turnId;
+
 	private String role; // user, assistant, system
 
 	private String content;

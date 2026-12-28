@@ -46,6 +46,12 @@ public class GraphNodeResponse {
 
 	private String text;
 
+	/** 轮次ID，只在 TURN_STARTED 事件里有值 */
+	private String turnId;
+
+	/** 会话内轮次号，只在 TURN_STARTED 事件里有值 */
+	private Integer turnNo;
+
 	@Builder.Default
 	private boolean error = false;
 

@@ -76,6 +76,11 @@ class GraphServiceImplTest {
 	@Mock
 	private Span mockSpan;
 
+	@Mock
+	private com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService sessionTitleService;
+
+	private com.alibaba.cloud.ai.dataagent.service.chat.TurnService turnService;
+
 	private GraphServiceImpl graphService;
 
 	private ExecutorService executor;
@@ -88,10 +93,12 @@ class GraphServiceImplTest {
 		when(mockStateGraph.compile(any())).thenReturn(compiledGraph);
 
 		CompileConfig compileConfig = CompileConfig.builder().build();
+		turnService = TurnServiceMocks.stub();
 		graphService = new GraphServiceImpl(mockStateGraph, compileConfig, checkpointSaver, executor,
 				multiTurnContextManager, langfuseReporter, nodeTracingLifecycleListener,
 				new InMemoryRunControlRegistry(), new com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties(),
-				mock(com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter.class));
+				mock(com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter.class), turnService,
+				sessionTitleService);
 	}
 
 	private void stubStreamDependencies() {
@@ -584,6 +591,185 @@ class GraphServiceImplTest {
 		when(compiledGraph.invoke(anyMap(), any(RunnableConfig.class))).thenReturn(Optional.empty());
 
 		assertThrowsExactly(NoSuchElementException.class, () -> graphService.nl2sql("test", "1"));
+	}
+
+	// ---------- 问答轮次（spec 5.1、5.2） ----------
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void newProcess_startsTurn_emitsTurnStartedFirst_andPassesTurnIdToGraph() throws Exception {
+		stubStreamDependencies();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = Sinks.many().unicast().onBackpressureBuffer();
+		var responsesFuture = sink.asFlux().map(ServerSentEvent::data).collectList().toFuture();
+		GraphRequest request = GraphRequest.builder()
+			.agentId("1")
+			.conversationId("conversation-1")
+			.query("各月销售额")
+			.build();
+
+		graphService.graphStreamProcess(sink, request);
+		List<GraphNodeResponse> responses = responsesFuture.get(2, TimeUnit.SECONDS);
+
+		String threadId = request.getThreadId();
+		verify(turnService).startTurn("conversation-1", "1", "各月销售额", threadId);
+		verify(sessionTitleService).scheduleTitleGeneration("conversation-1", "各月销售额");
+		GraphNodeResponse first = responses.get(0);
+		assertEquals(GraphEventType.TURN_STARTED, first.getEventType());
+		assertEquals("turn-" + threadId, first.getTurnId());
+		assertEquals(1, first.getTurnNo());
+		var state = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+		verify(compiledGraph).stream(state.capture(), any(RunnableConfig.class));
+		assertEquals("turn-" + threadId, state.getValue().get("TURN_ID"));
+	}
+
+	@Test
+	void newProcess_laterTurn_doesNotScheduleTitle() {
+		stubStreamDependencies();
+		when(turnService.startTurn(any(), any(), any(), any()))
+			.thenAnswer(invocation -> turn("t2", 2, "RUNNING", invocation.getArgument(3)));
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(),
+				GraphRequest.builder().agentId("1").conversationId("conversation-1").query("只看华东").build());
+
+		verify(sessionTitleService, never()).scheduleTitleGeneration(anyString(), anyString());
+	}
+
+	@Test
+	void newProcess_startTurnFails_propagatesAndDoesNotRunGraph() {
+		when(turnService.startTurn(any(), any(), any(), any())).thenThrow(new IllegalStateException("db down"));
+		GraphRequest request = GraphRequest.builder()
+			.agentId("1")
+			.conversationId("conversation-1")
+			.query("q")
+			.build();
+
+		assertThrows(IllegalStateException.class,
+				() -> graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request));
+
+		verify(compiledGraph, never()).stream(anyMap(), any(RunnableConfig.class));
+		verify(langfuseReporter, never()).startLLMSpan(anyString(), any());
+	}
+
+	@Test
+	void newProcess_previousTurnStillRunning_stopsItFirst() {
+		stubStreamDependencies();
+		when(turnService.findOpenTurn("conversation-1")).thenReturn(turn("t1", 1, "RUNNING", "old-run"));
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(),
+				GraphRequest.builder().agentId("1").conversationId("conversation-1").query("q").build());
+
+		verify(turnService).cancelled("old-run");
+		verify(nodeTracingLifecycleListener).discardThread("old-run");
+	}
+
+	@Test
+	void newProcess_previousTurnWaitingForReview_releasesItsCheckpoint() throws Exception {
+		stubStreamDependencies();
+		when(turnService.findOpenTurn("conversation-1")).thenReturn(turn("t1", 1, "WAITING_REVIEW", "review-run"));
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.never());
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(),
+				GraphRequest.builder().agentId("1").conversationId("conversation-1").query("q").build());
+
+		var config = org.mockito.ArgumentCaptor.forClass(RunnableConfig.class);
+		verify(checkpointSaver).release(config.capture());
+		assertEquals("review-run", config.getValue().threadId().orElseThrow());
+		verify(nodeTracingLifecycleListener).finishThread("review-run");
+	}
+
+	@Test
+	void completedRun_marksTurnCompleted() {
+		stubStreamDependencies();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		GraphRequest request = GraphRequest.builder().agentId("1").conversationId("c").query("q").build();
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+
+		// mockSpan 没有有效的 SpanContext，相当于 Langfuse 关闭：traceId 为空
+		verify(turnService, timeout(2000)).completed(request.getThreadId(), null);
+		verify(turnService, never()).waitingReview(anyString());
+	}
+
+	@Test
+	void runStoppingForReview_marksTurnWaitingReview() throws Exception {
+		stubStreamDependencies();
+		Checkpoint checkpoint = Checkpoint.builder()
+			.nodeId("PLANNER_NODE")
+			.nextNodeId("HUMAN_FEEDBACK_NODE")
+			.state(java.util.Map.of())
+			.build();
+		when(checkpointSaver.get(any(RunnableConfig.class))).thenReturn(Optional.of(checkpoint));
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
+		GraphRequest request = GraphRequest.builder()
+			.agentId("1")
+			.conversationId("c")
+			.query("q")
+			.humanFeedback(true)
+			.build();
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+
+		verify(turnService, timeout(2000)).waitingReview(request.getThreadId());
+		verify(turnService, never()).completed(anyString(), any());
+	}
+
+	@Test
+	void humanFeedback_marksTurnRunningAgain() throws Exception {
+		stubStreamDependencies();
+		when(compiledGraph.updateState(any(RunnableConfig.class), anyMap()))
+			.thenReturn(RunnableConfig.builder().threadId("review-run").build());
+		when(compiledGraph.stream(isNull(), any(RunnableConfig.class))).thenReturn(Flux.never());
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(),
+				GraphRequest.builder()
+					.agentId("1")
+					.conversationId("c")
+					.threadId("review-run")
+					.query("q")
+					.humanFeedback(true)
+					.humanFeedbackContent("approve")
+					.build());
+
+		verify(turnService).resumedFromReview("review-run");
+		verify(turnService, never()).startTurn(any(), any(), any(), any());
+	}
+
+	@Test
+	void failedRun_marksTurnFailed() {
+		stubStreamDependencies();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class)))
+			.thenReturn(Flux.error(new RuntimeException("boom")));
+		GraphRequest request = GraphRequest.builder().agentId("1").conversationId("c").query("q").build();
+
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+
+		verify(turnService, timeout(2000)).failed(request.getThreadId());
+	}
+
+	@Test
+	void stoppedRun_marksTurnCancelled() {
+		stubStreamDependencies();
+		when(compiledGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.never());
+		GraphRequest request = GraphRequest.builder().agentId("1").conversationId("c").query("q").build();
+		graphService.graphStreamProcess(Sinks.many().multicast().onBackpressureBuffer(), request);
+
+		graphService.stopStreamProcessing(request.getThreadId());
+
+		verify(turnService).cancelled(request.getThreadId());
+	}
+
+	private static com.alibaba.cloud.ai.dataagent.entity.ChatTurn turn(String id, int turnNo, String status,
+			String threadId) {
+		return com.alibaba.cloud.ai.dataagent.entity.ChatTurn.builder()
+			.id(id)
+			.sessionId("conversation-1")
+			.turnNo(turnNo)
+			.status(status)
+			.threadId(threadId)
+			.build();
 	}
 
 }

@@ -61,7 +61,9 @@ export interface ChatMessage {
   metadata?: string;
   /** 创建时间 */
   createTime?: Date;
-  /** 是否需要生成标题 */
+  /** 属于哪一轮问答（TURN_STARTED 事件给出）；旧消息为空 */
+  turnId?: string;
+  /** 是否需要生成标题（旧接口兼容；新前端不再传，标题由后端在第一轮生成） */
   titleNeeded?: boolean;
 }
 

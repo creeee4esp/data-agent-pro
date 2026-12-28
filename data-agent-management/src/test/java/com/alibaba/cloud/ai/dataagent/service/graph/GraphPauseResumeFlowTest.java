@@ -145,7 +145,8 @@ class GraphPauseResumeFlowTest {
 		registry = new InMemoryRunControlRegistry();
 		graphService = new GraphServiceImpl(graph, compileConfig, saver, executor, multiTurn, langfuse,
 				mock(NodeTracingLifecycleListener.class), registry, new DataAgentProperties(),
-				mock(com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter.class));
+				mock(com.alibaba.cloud.ai.dataagent.service.graph.rewind.RewindRouter.class), TurnServiceMocks.stub(),
+				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class));
 	}
 
 	@AfterEach

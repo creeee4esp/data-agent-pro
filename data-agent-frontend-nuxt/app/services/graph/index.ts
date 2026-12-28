@@ -68,6 +68,10 @@ export interface GraphNodeResponse {
   error: boolean;
   /** 是否已完成 */
   complete: boolean;
+  /** 轮次 ID，只在 TURN_STARTED 事件里有值 */
+  turnId?: string;
+  /** 会话内轮次号，只在 TURN_STARTED 事件里有值 */
+  turnNo?: number;
 }
 
 export enum GraphEventType {
@@ -80,6 +84,8 @@ export enum GraphEventType {
   PAUSE_EXPIRED = "PAUSE_EXPIRED",
   /** 恢复开始：nodeName 从哪个节点重跑，stepId 从哪一步开始删（含），text 回退原因，threadId 之后使用的 ID */
   RESUMED = "RESUMED",
+  /** 新问题创建了轮次：turnId、turnNo 有值；之后保存这一轮的消息时带上 turnId */
+  TURN_STARTED = "TURN_STARTED",
 }
 
 /** 暂停请求的结果 */

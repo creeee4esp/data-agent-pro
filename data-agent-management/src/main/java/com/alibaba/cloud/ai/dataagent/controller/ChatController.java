@@ -21,6 +21,7 @@ import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.service.chat.ChatMessageService;
 import com.alibaba.cloud.ai.dataagent.service.chat.ChatSessionService;
 import com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService;
+import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
 import com.alibaba.cloud.ai.dataagent.util.ReportTemplateUtil;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,8 @@ public class ChatController {
 	private final ChatSessionService chatSessionService;
 
 	private final ChatMessageService chatMessageService;
+
+	private final TurnService turnService;
 
 	private final SessionTitleService sessionTitleService;
 
@@ -109,8 +112,12 @@ public class ChatController {
 			if (request == null) {
 				return ResponseEntity.badRequest().build();
 			}
+			if (StringUtils.hasText(request.getTurnId()) && !turnService.belongsTo(request.getTurnId(), sessionId)) {
+				return ResponseEntity.badRequest().build();
+			}
 			ChatMessage message = ChatMessage.builder()
 				.sessionId(sessionId)
+				.turnId(StringUtils.hasText(request.getTurnId()) ? request.getTurnId() : null)
 				.role(request.getRole())
 				.content(request.getContent())
 				.messageType(request.getMessageType())

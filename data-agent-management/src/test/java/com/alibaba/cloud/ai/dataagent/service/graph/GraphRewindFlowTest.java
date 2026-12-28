@@ -133,6 +133,8 @@ class GraphRewindFlowTest {
 
 	private GraphServiceImpl graphService;
 
+	private com.alibaba.cloud.ai.dataagent.service.chat.TurnService turnService;
+
 	/** 下一次路由选哪个节点；null 表示选当前步骤 */
 	private final AtomicReference<String> routeTo = new AtomicReference<>();
 
@@ -199,8 +201,10 @@ class GraphRewindFlowTest {
 		executor = Executors.newCachedThreadPool();
 		properties = new DataAgentProperties();
 		listener = mock(NodeTracingLifecycleListener.class);
+		turnService = TurnServiceMocks.stub();
 		graphService = new GraphServiceImpl(graph, compileConfig, saver, executor, multiTurn, langfuse, listener,
-				new InMemoryRunControlRegistry(), properties, router);
+				new InMemoryRunControlRegistry(), properties, router, turnService,
+				mock(com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService.class));
 	}
 
 	@AfterEach
@@ -309,6 +313,7 @@ class GraphRewindFlowTest {
 		GraphNodeResponse resumed = resume(first, "分两步做");
 		String second = resumed.getThreadId();
 		assertNotEquals(first, second, "rewinding forks into a new thread");
+		verify(turnService).resumed(first, second);
 		assertEquals(PLANNER_NODE, resumed.getNodeName());
 		assertEquals(firstPlannerStep, resumed.getStepId(), "front end drops from the planner step on");
 		assertEquals("回到" + PLANNER_NODE, resumed.getText());
@@ -335,6 +340,7 @@ class GraphRewindFlowTest {
 			.collect(Collectors.toList());
 		assertEquals(Arrays.asList(QUERY_ENHANCE_NODE, PLANNER_NODE, SQL_GENERATE_NODE), secondCandidates);
 		assertNotEquals(second, resumedAgain.getThreadId());
+		verify(turnService).resumed(second, resumedAgain.getThreadId());
 		assertEquals(QUERY_ENHANCE_NODE, resumedAgain.getNodeName());
 		assertEquals(stepIds("QueryEnhanceNode").get(0), resumedAgain.getStepId());
 
@@ -356,6 +362,7 @@ class GraphRewindFlowTest {
 		GraphNodeResponse resumed = resume(threadId, "按月汇总");
 
 		assertEquals(threadId, resumed.getThreadId());
+		verify(turnService).resumed(threadId, threadId);
 		assertEquals(SQL_GENERATE_NODE, resumed.getNodeName());
 		assertEquals(interruptedStep, resumed.getStepId());
 		awaitTrue(() -> reportRuns.get() == 1, "the run to finish");

@@ -320,21 +320,16 @@ export const useChatStore = defineStore('chat', () => {
 		// 暂停期间发新问题：后端会作废暂停的运行，前端这里清掉暂停状态
 		clearPaused();
 
-		const needsTitle =
-			!currentSession.value.title || currentSession.value.title === '新会话';
-		const userMessage: ChatMessage = {
+		// 用户消息由后端在创建轮次时保存（第一轮时还会生成会话标题），这里只先显示出来；
+		// 运行结束后会从后端重新加载消息列表
+		currentMessages.value.push({
 			sessionId: currentSession.value.id,
 			role: 'user',
 			content: query,
 			messageType: 'text',
-			titleNeeded: needsTitle,
-		};
-
-		const saved = await chatService.saveMessage(
-			currentSession.value.id,
-			userMessage,
-		);
-		currentMessages.value.push(saved);
+		});
+		// 新问题：等 TURN_STARTED 给出新的轮次 ID，不能沿用上一轮的
+		getSessionState(currentSession.value.id).turnId = null;
 
 		const request: GraphRequest = {
 			agentId: String(currentAgentId.value || ''),
@@ -442,6 +437,10 @@ export const useChatStore = defineStore('chat', () => {
 				if (response.error) return;
 				if (sessionState.lastRequest)
 					sessionState.lastRequest.threadId = response.threadId;
+				if (response.eventType === GraphEventType.TURN_STARTED) {
+					sessionState.turnId = response.turnId || null;
+					return;
+				}
 				if (response.eventType === GraphEventType.FINAL_ANSWER) {
 					finalReply = response.text?.trim() || null;
 					return;
@@ -475,6 +474,7 @@ export const useChatStore = defineStore('chat', () => {
 							role: 'assistant',
 							content: notice,
 							messageType: 'text',
+							turnId: sessionState.turnId ?? undefined,
 						};
 						const saved = await chatService
 							.saveMessage(sessionId, noticeMsg)
@@ -534,6 +534,7 @@ export const useChatStore = defineStore('chat', () => {
 						role: 'assistant',
 						content: JSON.stringify(sessionState.nodeBlocks),
 						messageType: 'timeline',
+						turnId: sessionState.turnId ?? undefined,
 					};
 					await chatService
 						.saveMessage(sessionId, msg)
@@ -546,6 +547,7 @@ export const useChatStore = defineStore('chat', () => {
 					role: 'assistant',
 					content: error.message || '请求失败，请检查网络连接并重试。',
 					messageType: 'error',
+					turnId: sessionState.turnId ?? undefined,
 				};
 				await chatService
 					.saveMessage(sessionId, errorMsg)
@@ -592,6 +594,7 @@ export const useChatStore = defineStore('chat', () => {
 						role: 'assistant',
 						content: JSON.stringify(sessionState.nodeBlocks),
 						messageType: 'timeline',
+						turnId: sessionState.turnId ?? undefined,
 					};
 					const savedTimeline = await chatService
 						.saveMessage(sessionId, timelineMsg)
@@ -609,6 +612,7 @@ export const useChatStore = defineStore('chat', () => {
 						role: 'assistant',
 						content: finalReply,
 						messageType: 'text',
+						turnId: sessionState.turnId ?? undefined,
 					};
 					await chatService
 						.saveMessage(sessionId, replyMessage)
@@ -621,6 +625,7 @@ export const useChatStore = defineStore('chat', () => {
 						role: 'assistant',
 						content: '暂停已过期，请重新提问。',
 						messageType: 'warning',
+						turnId: sessionState.turnId ?? undefined,
 					};
 					await chatService
 						.saveMessage(sessionId, expiredMsg)
@@ -674,6 +679,7 @@ export const useChatStore = defineStore('chat', () => {
 			role: 'assistant',
 			content: '用户已终止本次对话。',
 			messageType: 'warning',
+			turnId: sessionState.turnId ?? undefined,
 		};
 		await chatService
 			.saveMessage(sessionId, warningMsg)
@@ -762,6 +768,7 @@ export const useChatStore = defineStore('chat', () => {
 				role: 'user',
 				content: `补充提示：${text}`,
 				messageType: 'text',
+				turnId: sessionState.turnId ?? undefined,
 			};
 			const saved = await chatService
 				.saveMessage(session.id, hint)
@@ -803,6 +810,7 @@ export const useChatStore = defineStore('chat', () => {
 			role: 'assistant',
 			content: '用户已终止本次对话。',
 			messageType: 'warning',
+			turnId: sessionState.turnId ?? undefined,
 		};
 		await chatService
 			.saveMessage(sessionId, warningMsg)

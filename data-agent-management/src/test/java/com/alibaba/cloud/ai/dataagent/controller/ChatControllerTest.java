@@ -21,6 +21,7 @@ import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.service.chat.ChatMessageService;
 import com.alibaba.cloud.ai.dataagent.service.chat.ChatSessionService;
 import com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService;
+import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
 import com.alibaba.cloud.ai.dataagent.util.ReportTemplateUtil;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,11 +52,14 @@ class ChatControllerTest {
 	@Mock
 	private ReportTemplateUtil reportTemplateUtil;
 
+	@Mock
+	private TurnService turnService;
+
 	private ChatController chatController;
 
 	@BeforeEach
 	void setUp() {
-		chatController = new ChatController(chatSessionService, chatMessageService, sessionTitleService,
+		chatController = new ChatController(chatSessionService, chatMessageService, turnService, sessionTitleService,
 				reportTemplateUtil);
 	}
 
@@ -305,6 +309,50 @@ class ChatControllerTest {
 		ResponseEntity<ChatMessage> result = chatController.saveMessage("uuid-1", dto);
 
 		assertEquals(500, result.getStatusCode().value());
+	}
+
+	@Test
+	void saveMessage_withTurnIdOfThisSession_savesTurnId() {
+		ChatMessageDTO dto = new ChatMessageDTO();
+		dto.setRole("assistant");
+		dto.setContent("[]");
+		dto.setMessageType("timeline");
+		dto.setTurnId("turn-1");
+		when(turnService.belongsTo("turn-1", "uuid-1")).thenReturn(true);
+		when(chatMessageService.saveMessage(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		ResponseEntity<ChatMessage> result = chatController.saveMessage("uuid-1", dto);
+
+		assertEquals(200, result.getStatusCode().value());
+		assertEquals("turn-1", result.getBody().getTurnId());
+	}
+
+	@Test
+	void saveMessage_withTurnIdOfAnotherSession_returns400WithoutSaving() {
+		ChatMessageDTO dto = new ChatMessageDTO();
+		dto.setRole("assistant");
+		dto.setContent("[]");
+		dto.setTurnId("turn-of-other-session");
+		when(turnService.belongsTo("turn-of-other-session", "uuid-1")).thenReturn(false);
+
+		ResponseEntity<ChatMessage> result = chatController.saveMessage("uuid-1", dto);
+
+		assertEquals(400, result.getStatusCode().value());
+		verify(chatMessageService, never()).saveMessage(any());
+	}
+
+	@Test
+	void saveMessage_withoutTurnId_skipsTurnCheck() {
+		ChatMessageDTO dto = new ChatMessageDTO();
+		dto.setRole("assistant");
+		dto.setContent("old client");
+		when(chatMessageService.saveMessage(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		ResponseEntity<ChatMessage> result = chatController.saveMessage("uuid-1", dto);
+
+		assertEquals(200, result.getStatusCode().value());
+		assertNull(result.getBody().getTurnId());
+		verifyNoInteractions(turnService);
 	}
 
 	@Test

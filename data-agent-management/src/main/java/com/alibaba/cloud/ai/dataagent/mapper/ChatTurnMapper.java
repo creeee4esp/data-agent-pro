@@ -1,0 +1,91 @@
+/*
+ * Copyright 2026 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.alibaba.cloud.ai.dataagent.mapper;
+
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDateTime;
+
+/**
+ * 问答轮次的读写。状态变更都是条件更新：条件不满足时影响 0 行，调用方据此知道状态已经变了。
+ */
+@Mapper
+public interface ChatTurnMapper {
+
+	/** 锁住会话行，同一会话创建轮次时串行（spec 规则 1）。 */
+	@Select("SELECT id FROM chat_session WHERE id = #{sessionId} FOR UPDATE")
+	String lockSession(@Param("sessionId") String sessionId);
+
+	@Select("SELECT COALESCE(MAX(turn_no), 0) FROM chat_turn WHERE session_id = #{sessionId}")
+	int maxTurnNo(@Param("sessionId") String sessionId);
+
+	@Select("SELECT * FROM chat_turn WHERE id = #{id}")
+	ChatTurn selectById(@Param("id") String id);
+
+	@Select("""
+			SELECT * FROM chat_turn
+			WHERE session_id = #{sessionId} AND status IN ('RUNNING', 'PAUSED', 'WAITING_REVIEW')
+			ORDER BY turn_no DESC LIMIT 1
+			""")
+	ChatTurn selectOpenBySession(@Param("sessionId") String sessionId);
+
+	@Insert("""
+			INSERT INTO chat_turn (id, session_id, turn_no, question, status, thread_id, create_time)
+			VALUES (#{id}, #{sessionId}, #{turnNo}, #{question}, #{status}, #{threadId}, #{createTime})
+			""")
+	int insert(ChatTurn turn);
+
+	/** 未结束状态之间的切换：只有 thread_id 和当前状态都对得上才改；回退分叉时同时换成新的 thread_id。 */
+	@Update("""
+			UPDATE chat_turn SET status = #{to}, thread_id = #{newThreadId}
+			WHERE thread_id = #{threadId} AND status = #{from}
+			""")
+	int transition(@Param("threadId") String threadId, @Param("from") String from, @Param("to") String to,
+			@Param("newThreadId") String newThreadId);
+
+	@Update("""
+			UPDATE chat_turn SET status = 'COMPLETED', trace_id = #{traceId}, finish_time = #{now}
+			WHERE thread_id = #{threadId} AND status = 'RUNNING'
+			""")
+	int complete(@Param("threadId") String threadId, @Param("traceId") String traceId, @Param("now") LocalDateTime now);
+
+	/** 结束一个还没结束的轮次：失败、取消、过期。 */
+	@Update("""
+			UPDATE chat_turn SET status = #{to}, finish_time = #{now}
+			WHERE thread_id = #{threadId} AND status IN ('RUNNING', 'PAUSED', 'WAITING_REVIEW')
+			""")
+	int finishOpenByThread(@Param("threadId") String threadId, @Param("to") String to, @Param("now") LocalDateTime now);
+
+	/** 新问题到来：同一会话里还没结束的轮次一律取消（spec 规则 1、D8）。 */
+	@Update("""
+			UPDATE chat_turn SET status = 'CANCELLED', finish_time = #{now}
+			WHERE session_id = #{sessionId} AND status IN ('RUNNING', 'PAUSED', 'WAITING_REVIEW')
+			""")
+	int cancelOpenBySession(@Param("sessionId") String sessionId, @Param("now") LocalDateTime now);
+
+	/** 服务启动：运行中、暂停中的轮次已无法恢复。等审批的不动，它的 checkpoint 还在。 */
+	@Update("""
+			UPDATE chat_turn SET status = 'EXPIRED', finish_time = #{now}
+			WHERE status IN ('RUNNING', 'PAUSED')
+			""")
+	int expireInterrupted(@Param("now") LocalDateTime now);
+
+}

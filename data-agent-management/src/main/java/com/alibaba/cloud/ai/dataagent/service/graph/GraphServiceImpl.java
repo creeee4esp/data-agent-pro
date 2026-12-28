@@ -15,6 +15,10 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.graph;
 
+import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
+import com.alibaba.cloud.ai.dataagent.enums.TurnStatus;
+import com.alibaba.cloud.ai.dataagent.service.chat.SessionTitleService;
+import com.alibaba.cloud.ai.dataagent.service.chat.TurnService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.LangfuseService;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.NodeTracingLifecycleListener;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
@@ -37,6 +41,7 @@ import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.ServerSentEvent;
@@ -90,11 +95,15 @@ public class GraphServiceImpl implements GraphService {
 
 	private final RewindRouter rewindRouter;
 
+	private final TurnService turnService;
+
+	private final SessionTitleService sessionTitleService;
+
 	public GraphServiceImpl(StateGraph stateGraph, CompileConfig compileConfig, BaseCheckpointSaver checkpointSaver,
 			ExecutorService executorService, MultiTurnContextManager multiTurnContextManager,
 			LangfuseService langfuseReporter, NodeTracingLifecycleListener nodeTracingLifecycleListener,
-			RunControlRegistry runControlRegistry, DataAgentProperties properties, RewindRouter rewindRouter)
-			throws GraphStateException {
+			RunControlRegistry runControlRegistry, DataAgentProperties properties, RewindRouter rewindRouter,
+			TurnService turnService, SessionTitleService sessionTitleService) throws GraphStateException {
 		this.compiledGraph = stateGraph.compile(compileConfig);
 		this.checkpointSaver = checkpointSaver;
 		this.executor = executorService;
@@ -104,6 +113,8 @@ public class GraphServiceImpl implements GraphService {
 		this.runControlRegistry = runControlRegistry;
 		this.properties = properties;
 		this.rewindRouter = rewindRouter;
+		this.turnService = turnService;
+		this.sessionTitleService = sessionTitleService;
 	}
 
 	@Override
@@ -189,6 +200,7 @@ public class GraphServiceImpl implements GraphService {
 		releaseCheckpoint(RunnableConfig.builder().threadId(threadId).build());
 		// 停止一次已暂停的运行：暂停记录一并作废
 		runControlRegistry.remove(threadId);
+		turnService.cancelled(threadId);
 	}
 
 	@Override
@@ -236,6 +248,21 @@ public class GraphServiceImpl implements GraphService {
 			log.warn("StreamContext already cleaned for threadId: {}, skipping stream start", threadId);
 			return;
 		}
+		// 创建轮次：先释放上一个没结束轮次的运行资源，startTurn里再把它标记为CANCELLED
+		ChatTurn turn;
+		try {
+			releaseOpenTurn(conversationId);
+			turn = turnService.startTurn(conversationId, agentId, query, threadId);
+		}
+		catch (RuntimeException e) {
+			streamContextMap.remove(threadId, context);
+			context.cleanup();
+			throw e;
+		}
+		if (turn.getTurnNo() == 1) {
+			sessionTitleService.scheduleTitleGeneration(conversationId, query);
+		}
+		emitTurnStarted(context, agentId, threadId, turn);
 		// 开始 Langfuse 追踪
 		Span span = langfuseReporter.startLLMSpan("graph-stream", graphRequest);
 		context.setSpan(span);
@@ -250,7 +277,7 @@ public class GraphServiceImpl implements GraphService {
 		multiTurnContextManager.beginTurn(conversationId, query);
 		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(
 				Map.of(IS_ONLY_NL2SQL, nl2sqlOnly, INPUT_KEY, query, AGENT_ID, agentId, HUMAN_REVIEW_ENABLED,
-						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext),
+						humanReviewEnabled, MULTI_TURN_CONTEXT, multiTurnContext, TURN_ID, turn.getId()),
 				RunnableConfig.builder().threadId(threadId).build());
 		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
 	}
@@ -297,6 +324,7 @@ public class GraphServiceImpl implements GraphService {
 			.addMetadata(RunnableConfig.HUMAN_FEEDBACK_METADATA_KEY, feedbackData)
 			.build();
 
+		turnService.resumedFromReview(threadId);
 		Flux<NodeOutput> nodeOutputFlux = compiledGraph.stream(null, resumeConfig);
 		subscribeToFlux(context, nodeOutputFlux, graphRequest, agentId, threadId);
 	}
@@ -344,6 +372,7 @@ public class GraphServiceImpl implements GraphService {
 
 		PausedRun run = buildPausedRun(threadId, context, nextNode);
 		runControlRegistry.savePaused(run);
+		turnService.paused(threadId);
 		log.info("Paused run {} before node {} (partial step: {})", threadId, nextNode, run.getInterruptedStepId());
 
 		if (context.getSpan() != null) {
@@ -482,6 +511,8 @@ public class GraphServiceImpl implements GraphService {
 			log.info("Rewinding run {} to {} as {}", threadId, target.getLabel(), forkedThreadId);
 		}
 		runControlRegistry.remove(threadId);
+		// threadId 是旧值；回退分叉后 graphRequest 里已经是新的 threadId，不分叉时两者相同
+		turnService.resumed(threadId, graphRequest.getThreadId());
 		context.restoreSteps(run.getStepSequence(), run.getNodeAttempts(), run.getSteps(), target.getDropFromStepId());
 
 		String resumedThreadId = graphRequest.getThreadId();
@@ -614,6 +645,7 @@ public class GraphServiceImpl implements GraphService {
 		Instant cutoff = Instant.now().minus(properties.getRunControl().getPauseTimeout());
 		for (PausedRun run : runControlRegistry.removeExpired(cutoff)) {
 			log.info("Paused run {} expired; discarding its checkpoint", run.getThreadId());
+			turnService.expired(run.getThreadId());
 			discardPausedRun(run);
 		}
 	}
@@ -677,6 +709,7 @@ public class GraphServiceImpl implements GraphService {
 		String threadId = request.getThreadId();
 		log.error("Error in stream processing for threadId: {}: ", threadId, error);
 		StreamContext context = streamContextMap.remove(threadId);
+		turnService.failed(threadId);
 		multiTurnContextManager.discardPending(request.getConversationId());
 		releaseCheckpoint(RunnableConfig.builder().threadId(threadId).build());
 		if (context != null && !context.isCleaned()) {
@@ -715,6 +748,12 @@ public class GraphServiceImpl implements GraphService {
 			releaseCheckpoint(config);
 		}
 		StreamContext context = streamContextMap.remove(threadId);
+		if (awaitingHumanFeedback) {
+			turnService.waitingReview(threadId);
+		}
+		else {
+			turnService.completed(threadId, traceIdOf(context));
+		}
 		if (context != null && !context.isCleaned()) {
 			// 结束 Langfuse span（成功）。必须在清理节点级 accumulator 之前，否则根 span 拿不到 token 汇总。
 			if (context.getSpan() != null) {
@@ -854,6 +893,48 @@ public class GraphServiceImpl implements GraphService {
 		catch (Exception e) {
 			log.warn("Unable to release checkpoint for threadId: {}", config.threadId().orElse("unknown"), e);
 		}
+	}
+
+	/**
+	 * 新问题到来时，释放上一个没结束轮次占着的运行资源。PAUSED 的由下面按暂停记录作废（discardPausedRun），这里不重复处理。
+	 */
+	private void releaseOpenTurn(String conversationId) {
+		ChatTurn open = turnService.findOpenTurn(conversationId);
+		if (open == null || open.getThreadId() == null) {
+			return;
+		}
+		if (TurnStatus.RUNNING.name().equals(open.getStatus())) {
+			stopStreamProcessing(open.getThreadId());
+		}
+		else if (TurnStatus.WAITING_REVIEW.name().equals(open.getStatus())) {
+			releaseCheckpoint(RunnableConfig.builder().threadId(open.getThreadId()).build());
+			nodeTracingLifecycleListener.finishThread(open.getThreadId());
+		}
+	}
+
+	private void emitTurnStarted(StreamContext context, String agentId, String threadId, ChatTurn turn) {
+		Sinks.Many<ServerSentEvent<GraphNodeResponse>> sink = context.getSink();
+		if (sink != null) {
+			sink.tryEmitNext(ServerSentEvent
+				.builder(GraphNodeResponse.builder()
+					.agentId(agentId)
+					.threadId(threadId)
+					.eventType(GraphEventType.TURN_STARTED)
+					.turnId(turn.getId())
+					.turnNo(turn.getTurnNo())
+					.textType(TextType.TEXT)
+					.build())
+				.build());
+		}
+	}
+
+	/** 这一段运行的根 span 所在的 trace。Langfuse 关闭时 span 无效，返回 null。 */
+	private static String traceIdOf(StreamContext context) {
+		if (context == null || context.getSpan() == null) {
+			return null;
+		}
+		SpanContext spanContext = context.getSpan().getSpanContext();
+		return spanContext != null && spanContext.isValid() ? spanContext.getTraceId() : null;
 	}
 
 }

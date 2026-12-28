@@ -23,6 +23,9 @@ import lombok.Data;
 @Data
 public class ChatMessageDTO {
 
+	/** 可选：这条消息属于哪一轮（TURN_STARTED 事件给的 turnId）。带上时必须属于这个会话 */
+	private String turnId;
+
 	private String role;
 
 	private String content;
