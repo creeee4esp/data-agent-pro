@@ -144,6 +144,9 @@
 					</div>
 				</template>
 
+				<!-- ── Rating for the latest completed turn ─────────── -->
+				<ChatRatingBar />
+
 				<!-- ── Follow-up reused an earlier turn: offer a full re-analysis ── -->
 				<div v-if="!store.isStreaming && !store.paused && forceNewTarget" class="force-new-row">
 					<v-btn
@@ -229,6 +232,7 @@ import ChatResultSet from './ChatResultSet.vue';
 import ChatMarkdownReport from './ChatMarkdownReport.vue';
 import ChatWorkflowTimeline from './ChatWorkflowTimeline.vue';
 import ChatStreamingReport from './ChatStreamingReport.vue';
+import ChatRatingBar from './ChatRatingBar.vue';
 
 const TIMELINE_ABSORBED_TYPES = new Set([
 	'result-set',

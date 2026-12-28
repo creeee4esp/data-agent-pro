@@ -70,6 +70,18 @@ export interface ChatMessage {
 const API_BASE_URL = '/api';
 
 /**
+ * @description 一轮回答的评分状态（后端 FeedbackStatus）
+ */
+export interface FeedbackStatus {
+  /** 会话里最新一轮的 ID；会话里还没有轮次时为 null */
+  turnId: string | null;
+  /** 这一轮能不能打分：最新的一轮，而且已经完成 */
+  ratable: boolean;
+  /** 已打的分，没打时为 null */
+  score: number | null;
+}
+
+/**
  * @description 聊天业务逻辑处理类
  */
 class ChatService {
@@ -224,6 +236,25 @@ class ChatService {
       }
       throw error;
     }
+  }
+
+  /**
+   * @description 查询会话里最新一轮的评分状态
+   */
+  async getLatestFeedback(sessionId: string): Promise<FeedbackStatus> {
+    const response = await axios.get<FeedbackStatus>(`${API_BASE_URL}/sessions/${sessionId}/feedback/latest`);
+    return response.data;
+  }
+
+  /**
+   * @description 给一轮回答打分或改分（1～5）。不是最新的已完成轮次时后端返回 409
+   */
+  async rateTurn(sessionId: string, turnId: string, score: number): Promise<FeedbackStatus> {
+    const response = await axios.post<FeedbackStatus>(
+      `${API_BASE_URL}/sessions/${sessionId}/turns/${turnId}/feedback`,
+      { score },
+    );
+    return response.data;
   }
 
   /**

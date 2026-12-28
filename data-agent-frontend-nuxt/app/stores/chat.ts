@@ -40,6 +40,8 @@ import {
 	pausedNodeLabel,
 	removeStepsFrom,
 } from '~/utils/pauseResume';
+import { applyLatest, rated, type RatingState } from '~/utils/rating';
+import axios from 'axios';
 
 export type Datasource = BaseDatasource & { isActive?: boolean };
 
@@ -81,6 +83,12 @@ export const useChatStore = defineStore('chat', () => {
 	const pauseNotice = ref('');
 	/** 恢复时路由的决定，例如"从「制定计划」重新开始：…"；本轮结束时清空 */
 	const resumeNotice = ref('');
+
+	// ── Rating state ────────────────────────────────────────────────────────────
+	/** 当前会话最新一轮的打分框状态；不能打分时为 null */
+	const rating = ref<RatingState | null>(null);
+	/** 提交评分失败时的提示 */
+	const ratingError = ref('');
 
 	// ── Request options ─────────────────────────────────────────────────────────
 	const requestOptions = ref<ChatRequestOptions>({
@@ -276,7 +284,10 @@ export const useChatStore = defineStore('chat', () => {
 		}
 		currentSession.value = session;
 		syncStateToView(session.id, { isStreaming, nodeBlocks });
+		rating.value = null;
+		ratingError.value = '';
 		currentMessages.value = await chatService.getSessionMessages(session.id);
+		void refreshRating(session.id, false);
 	}
 
 	async function renameSession(session: ExtendedChatSession, newTitle: string) {
@@ -301,6 +312,7 @@ export const useChatStore = defineStore('chat', () => {
 			currentMessages.value = [];
 			isStreaming.value = false;
 			nodeBlocks.value = [];
+			rating.value = null;
 		}
 	}
 
@@ -312,6 +324,7 @@ export const useChatStore = defineStore('chat', () => {
 		currentMessages.value = [];
 		isStreaming.value = false;
 		nodeBlocks.value = [];
+		rating.value = null;
 	}
 
 	// ── Message send & stream ───────────────────────────────────────────────────
@@ -330,6 +343,9 @@ export const useChatStore = defineStore('chat', () => {
 		});
 		// 新问题：等 TURN_STARTED 给出新的轮次 ID，不能沿用上一轮的
 		getSessionState(currentSession.value.id).turnId = null;
+		// 新一轮开始后，上一轮不能再打分
+		rating.value = null;
+		ratingError.value = '';
 
 		const request: GraphRequest = {
 			agentId: String(currentAgentId.value || ''),
@@ -654,6 +670,10 @@ export const useChatStore = defineStore('chat', () => {
 					currentMessages.value =
 						await chatService.getSessionMessages(sessionId);
 					nodeBlocks.value = [];
+					// 正常结束才可能能打分；等待审批时轮次还没完成，后端会返回不能打分
+					if (!(awaitingHumanFeedback && !finalReply)) {
+						void refreshRating(sessionId, true);
+					}
 				}
 				console.log(`会话[${sessionTitle}]处理完成`);
 			},
@@ -845,6 +865,54 @@ export const useChatStore = defineStore('chat', () => {
 		await chatService.downloadHtmlReport(currentSession.value.id, content);
 	}
 
+	// ── Rating ──────────────────────────────────────────────────────────────────
+	/**
+	 * 重新查当前会话最新一轮的评分状态（rating spec 第 5 节）。
+	 * @param keepDismissed 同一个页面里一次运行结束后为 true；进入会话时为 false，关闭过的打分框会重新出现
+	 */
+	async function refreshRating(sessionId: string, keepDismissed: boolean) {
+		try {
+			const latest = await chatService.getLatestFeedback(sessionId);
+			if (currentSession.value?.id === sessionId) {
+				rating.value = applyLatest(rating.value, latest, keepDismissed);
+			}
+		} catch (e) {
+			console.error('加载评分状态失败:', e);
+			if (currentSession.value?.id === sessionId) rating.value = null;
+		}
+	}
+
+	async function submitRating(score: number) {
+		const session = currentSession.value;
+		const state = rating.value;
+		if (!session || !state) return;
+		ratingError.value = '';
+		try {
+			await chatService.rateTurn(session.id, state.turnId, score);
+			if (currentSession.value?.id === session.id && rating.value?.turnId === state.turnId) {
+				rating.value = rated(rating.value, score);
+			}
+		} catch (e) {
+			// 已经不是最新的已完成轮次（例如别的页面又问了新问题）：直接隐藏，不报错
+			if (axios.isAxiosError(e) && e.response?.status === 409) {
+				rating.value = null;
+				return;
+			}
+			console.error('提交评分失败:', e);
+			ratingError.value = '评分提交失败，请稍后重试';
+		}
+	}
+
+	function dismissRating() {
+		if (rating.value) rating.value = { ...rating.value, dismissed: true };
+	}
+
+	/** 已打分时展开（改分）或收起 */
+	function setRatingCollapsed(collapsed: boolean) {
+		if (rating.value) rating.value = { ...rating.value, collapsed };
+		ratingError.value = '';
+	}
+
 	return {
 		// state
 		sessions,
@@ -861,7 +929,8 @@ export const useChatStore = defineStore('chat', () => {
 		pauseNotice,
 		resumeNotice,
 		requestOptions,
-		reportFormat,
+		rating,
+		ratingError,
 		showReportFullscreen,
 		fullscreenReportContent,
 		streamingReportContent,
@@ -894,6 +963,9 @@ export const useChatStore = defineStore('chat', () => {
 		abandonPaused,
 		openReportFullscreen,
 		downloadHtmlReport,
+		submitRating,
+		dismissRating,
+		setRatingCollapsed,
 		switchDatasource,
 		switchModel,
 	};
