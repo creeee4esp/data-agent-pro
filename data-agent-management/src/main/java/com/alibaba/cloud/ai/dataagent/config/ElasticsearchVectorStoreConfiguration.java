@@ -15,6 +15,8 @@
  */
 package com.alibaba.cloud.ai.dataagent.config;
 
+import com.alibaba.cloud.ai.dataagent.service.schemalink.AgenticSchemaLinker;
+import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkingMode;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.StableElasticsearchVectorStore;
 import org.elasticsearch.client.RestClient;
 import org.springframework.ai.embedding.BatchingStrategy;
@@ -26,6 +28,7 @@ import org.springframework.ai.vectorstore.elasticsearch.autoconfigure.Elasticsea
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
 /**
@@ -41,7 +44,7 @@ public class ElasticsearchVectorStoreConfiguration {
 
 	@Bean
 	public ElasticsearchVectorStore vectorStore(ElasticsearchVectorStoreProperties properties, RestClient restClient,
-			EmbeddingModel embeddingModel, BatchingStrategy batchingStrategy) {
+			EmbeddingModel embeddingModel, BatchingStrategy batchingStrategy, Environment environment) {
 		ElasticsearchVectorStoreOptions options = new ElasticsearchVectorStoreOptions();
 		if (StringUtils.hasText(properties.getIndexName())) {
 			options.setIndexName(properties.getIndexName());
@@ -55,7 +58,8 @@ public class ElasticsearchVectorStoreConfiguration {
 		options.setSimilarity(SimilarityFunction.cosine);
 		return new StableElasticsearchVectorStore(
 				ElasticsearchVectorStore.builder(restClient, embeddingModel).batchingStrategy(batchingStrategy),
-				options, embeddingModel, properties.isInitializeSchema());
+				options, embeddingModel, properties.isInitializeSchema(),
+				AgenticSchemaLinker.NAME.equalsIgnoreCase(environment.getProperty(SchemaLinkingMode.PROPERTY)));
 	}
 
 }

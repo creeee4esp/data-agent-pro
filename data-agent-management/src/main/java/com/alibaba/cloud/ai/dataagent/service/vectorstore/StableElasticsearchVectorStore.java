@@ -20,12 +20,15 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.document.DocumentMetadata;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -46,7 +49,7 @@ import org.springframework.ai.vectorstore.elasticsearch.SimilarityFunction;
  * <li><b>打平时顺序不确定</b>：分数相同的文档（如结构相同的分表）先后顺序每次可能不同。这里取回后按"分数降序 → 文本 → metadata →
  * id"排序，再截断到 topK（与 {@link MetadataAwareSimpleVectorStore} 的规则一致）。</li>
  * </ol>
- * 只支持余弦相似度（项目默认配置），其余能力（写入、删除、建索引）沿用父类。
+ * 只支持余弦相似度。Agentic 模式下表按元数据查询，只有列和知识文档需要生成向量。
  */
 public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 
@@ -65,6 +68,8 @@ public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 
 	private final boolean initializeSchema;
 
+	private final boolean metadataOnlyTables;
+
 	private final ElasticsearchAiSearchFilterExpressionConverter filterConverter = new ElasticsearchAiSearchFilterExpressionConverter();
 
 	/**
@@ -72,7 +77,13 @@ public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 	 */
 	public StableElasticsearchVectorStore(Builder builder, ElasticsearchVectorStoreOptions options,
 			EmbeddingModel embeddingModel, boolean initializeSchema) {
+		this(builder, options, embeddingModel, initializeSchema, false);
+	}
+
+	public StableElasticsearchVectorStore(Builder builder, ElasticsearchVectorStoreOptions options,
+			EmbeddingModel embeddingModel, boolean initializeSchema, boolean metadataOnlyTables) {
 		super(builder.options(options).initializeSchema(initializeSchema));
+		this.metadataOnlyTables = metadataOnlyTables;
 		this.initializeSchema = initializeSchema;
 		if (options.getSimilarity() != SimilarityFunction.cosine) {
 			throw new IllegalArgumentException("Only cosine similarity is supported, got " + options.getSimilarity());
@@ -97,6 +108,39 @@ public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 			throw new IllegalStateException("Cannot create Elasticsearch index " + options.getIndexName(), e);
 		}
 		super.afterPropertiesSet();
+	}
+
+	@Override
+	public void doAdd(List<Document> documents) {
+		if (!metadataOnlyTables) {
+			super.doAdd(documents);
+			return;
+		}
+		List<Document> vectors = new ArrayList<>();
+		BulkRequest.Builder tables = new BulkRequest.Builder();
+		for (Document doc : documents) {
+			if (DocumentMetadataConstant.TABLE.equals(doc.getMetadata().get(DocumentMetadataConstant.VECTOR_TYPE))) {
+				// 使用 index 整体替换，确保同 ID 的旧 embedding 不会保留。空文本供 Spring AI 反序列化。
+				Map<String, Object> source = Map.of("id", doc.getId(), "metadata", doc.getMetadata(), "content", "");
+				tables.operations(op -> op.index(i -> i.index(options.getIndexName()).id(doc.getId()).document(source)));
+			}
+			else {
+				vectors.add(doc);
+			}
+		}
+		if (!vectors.isEmpty()) {
+			super.doAdd(vectors);
+		}
+		if (vectors.size() < documents.size()) {
+			try {
+				if (client().bulk(tables.build()).errors()) {
+					throw new IllegalStateException("Failed to index table metadata");
+				}
+			}
+			catch (IOException e) {
+				throw new IllegalStateException("Cannot write Elasticsearch table metadata", e);
+			}
+		}
 	}
 
 	@Override

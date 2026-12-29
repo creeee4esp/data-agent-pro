@@ -79,7 +79,7 @@ class ElasticsearchVectorStoreExtensionIT {
 		options.setSimilarity(SimilarityFunction.cosine);
 		KeywordEmbeddingModel embeddingModel = new KeywordEmbeddingModel();
 		store = new StableElasticsearchVectorStore(ElasticsearchVectorStore.builder(restClient, embeddingModel),
-				options, embeddingModel, true);
+				options, embeddingModel, true, true);
 		store.afterPropertiesSet();
 		// DynamicFilterService 的 mapper 传 null：ES 支持只改 metadata，检索不应再查 MySQL
 		service = new AgentVectorStoreServiceImpl(store, Optional.empty(), new DataAgentProperties(),
@@ -99,6 +99,27 @@ class ElasticsearchVectorStoreExtensionIT {
 	void tearDown() throws Exception {
 		restClient.performRequest(new Request("DELETE", "/" + index));
 		restClient.close();
+	}
+
+	@Test
+	void agenticSchemaIndexesOnlyColumnVectorsAndKeepsTablesReadable() throws Exception {
+		Document table = new Document("订单", Map.of("datasourceId", "7", "vectorType", "table", "name", "orders"));
+		Document column = new Document("订单金额",
+				Map.of("datasourceId", "7", "vectorType", "column", "name", "amount", "tableName", "orders"));
+		store.add(List.of(table, column));
+		refresh();
+		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		List<Document> found = service.getDocumentsOnlyByFilter(b.eq("vectorType", "table").build(), 10);
+		assertThat(found).hasSize(1);
+		assertThat(found.get(0).getId()).isEqualTo(table.getId());
+		assertThat(found.get(0).getMetadata()).containsEntry("name", "orders");
+		for (Document doc : List.of(table, column)) {
+			String source = new String(restClient.performRequest(new Request("GET", "/" + index + "/_source/" + doc.getId()))
+				.getEntity()
+				.getContent()
+				.readAllBytes(), StandardCharsets.UTF_8);
+			assertThat(source.contains("\"embedding\"")).isEqualTo(doc == column);
+		}
 	}
 
 	@Test
