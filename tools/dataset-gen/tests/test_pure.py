@@ -13,10 +13,15 @@
 # limitations under the License.
 
 """纯函数单元测试（不需要数据库）：python -m unittest discover -s tests"""
+import json
 import random
+import re
 import unittest
+from pathlib import Path
 
-from gen import db, degrade, dist, validate
+import yaml
+
+from gen import db, degrade, dist, layer_rules, validate
 
 
 class SplitStatementsTest(unittest.TestCase):
@@ -31,6 +36,27 @@ class TableGroupTest(unittest.TestCase):
         self.assertEqual(db.table_group("trade_order", core), "core")
         self.assertEqual(db.table_group("dws_trade_user_order_1d", core), "derived")
         self.assertEqual(db.table_group("trade_order_bak", core), "noise")
+
+
+class DwsTablesTest(unittest.TestCase):
+    def test_grain_periods_do_not_expand_to_all_combinations(self):
+        rules = {"periods": ["1d"], "dws": {"trade": {"user": ["1d"], "brand": ["1m"]}, "pay": ["channel"]}}
+        names = [t[0] for t in layer_rules._dws_tables(rules)]
+        self.assertEqual(names, ["dws_trade_user_order_1d", "dws_trade_brand_order_1m", "dws_trade_channel_pay_1d"])
+
+    def test_s2_tiers_cover_alternative_sql(self):
+        root = Path(__file__).resolve().parents[1]
+        required = set()
+        for line in (root / "questions/s2.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                for sql in json.loads(line).get("alt_sqls", []):
+                    required.update(re.findall(r"\bdws_\w+\b", sql.lower()))
+        self.assertTrue(required)
+        for tier in ("small", "medium", "large"):
+            with self.subTest(tier=tier):
+                cfg = yaml.safe_load((root / f"config/s2-{tier}.yaml").read_text(encoding="utf-8"))
+                names = {t[0] for t in layer_rules._dws_tables(cfg["layers"]["rules"])}
+                self.assertEqual(required - names, set())
 
 
 class DeterminismTest(unittest.TestCase):
