@@ -110,6 +110,11 @@ public final class BenchmarkReportWriter {
 			.append("（")
 			.append(info.getQuestionCount())
 			.append(" 题） |\n");
+		md.append("| 题集提示 | ")
+			.append(info.isQuestionEvidence() ? "开启" : "关闭")
+			.append("（原题中 ")
+			.append(info.getQuestionsWithEvidence())
+			.append(" 题有提示） |\n");
 		md.append("| Embedding | ").append(info.getEmbeddingModel()).append(" |\n");
 		md.append("| 表召回参数 | topK=")
 			.append(info.getTableTopK())

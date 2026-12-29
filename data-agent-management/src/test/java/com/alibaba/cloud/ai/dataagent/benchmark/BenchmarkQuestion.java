@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.benchmark;
 
+import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkRequest;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
@@ -68,5 +69,18 @@ public class BenchmarkQuestion {
 	 */
 	@JsonIgnore
 	private List<Set<String>> acceptableTableSets = Collections.emptyList();
+
+	boolean hasEvidence() {
+		return evidence != null && !evidence.isBlank();
+	}
+
+	/** 两种评测共用同一入口。只控制传给模型的提示，保留原题用于分组和判分。 */
+	SchemaLinkRequest linkRequest(boolean includeEvidence) {
+		return SchemaLinkRequest.builder()
+			.datasourceId(BenchmarkEnvironment.DATASOURCE_ID)
+			.canonicalQuery(question)
+			.evidence(includeEvidence && hasEvidence() ? evidence : "")
+			.build();
+	}
 
 }

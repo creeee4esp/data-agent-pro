@@ -57,6 +57,12 @@ public class BenchmarkConfig {
 	/** 题集文件。 */
 	Path questionsFile;
 
+	/** 是否把题集自带的 evidence 提供给选表和 SQL 生成，默认开启以兼容历史评测。 */
+	boolean questionEvidence;
+
+	/** 端到端评测是否额外检索知识库，独立于题集提示。 */
+	boolean evidenceRecall;
+
 	/** 要统计的 K 值。 */
 	List<Integer> ks;
 
@@ -127,6 +133,8 @@ public class BenchmarkConfig {
 			.schemaName(schema)
 			// 测试运行时的工作目录是 data-agent-management 模块目录
 			.questionsFile(Paths.get(orDefault(get.apply("questions"), "../tools/dataset-gen/questions/m0.jsonl")))
+			.questionEvidence(evidenceFlag(get, "question-evidence", true))
+			.evidenceRecall(evidenceFlag(get, "evidence-recall", false))
 			.ks(parseKs(orDefault(get.apply("ks"), "5,10,20")))
 			.embeddingBaseUrl(orDefault(get.apply("embedding.base-url"), "http://localhost:11434"))
 			.embeddingModel(orDefault(get.apply("embedding.model"), "qwen3-embedding:0.6b"))
@@ -142,6 +150,25 @@ public class BenchmarkConfig {
 			.embeddingCacheDir(Paths.get(orDefault(get.apply("embedding.cache-dir"), "target/embedding-cache")))
 			.reportDir(Paths.get(orDefault(get.apply("report-dir"), "target/schema-benchmark")))
 			.build();
+	}
+
+	/** 避免把未配置模型导致的逐题失败或静默回退当成评测结果。 */
+	void requireChatModel() {
+		if (chatModel == null || chatModel.isBlank()) {
+			throw new IllegalArgumentException("This benchmark requires -Dbenchmark.chat.model=<model>");
+		}
+	}
+
+	private static boolean evidenceFlag(Function<String, String> get, String name, boolean defaultValue) {
+		String value = get.apply(name);
+		if (value == null) {
+			return defaultValue;
+		}
+		value = value.trim();
+		if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
+			throw new IllegalArgumentException("benchmark." + name + " must be true or false");
+		}
+		return Boolean.parseBoolean(value);
 	}
 
 	/** 报告里展示的连接串：去掉 ? 后面的参数，不含账号密码。 */

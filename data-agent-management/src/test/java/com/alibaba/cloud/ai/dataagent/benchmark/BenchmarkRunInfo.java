@@ -48,6 +48,11 @@ public class BenchmarkRunInfo {
 
 	int questionCount;
 
+	boolean questionEvidence;
+
+	/** 原题中含非空 evidence 的题数，与开关无关。 */
+	long questionsWithEvidence;
+
 	List<Integer> ks;
 
 	String embeddingModel;
