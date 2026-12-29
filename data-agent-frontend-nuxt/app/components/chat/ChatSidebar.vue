@@ -15,14 +15,8 @@
  */
 
 <template>
-	<v-dialog
-		:model-value="!store.chatSidebarCollapsed"
-		@update:model-value="store.chatSidebarCollapsed = !$event"
-		max-width="460"
-		scrollable
-	>
-		<v-card rounded="xl">
-			<div class="chat-sidebar">
+	<!-- 聊天页左侧的历史会话栏：默认展开，顶栏"历史会话"按钮或这里的收起按钮切换 -->
+	<aside v-show="!store.chatSidebarCollapsed" class="chat-sidebar" aria-label="历史会话">
 				<!-- Header -->
 				<div class="sidebar-header">
 					<span class="sidebar-title">历史会话</span>
@@ -32,10 +26,10 @@
 						density="compact"
 						size="small"
 						class="toggle-btn"
-						title="关闭历史会话"
+						title="收起历史会话"
 						@click="store.chatSidebarCollapsed = true"
 					>
-						<v-icon size="18">mdi-close</v-icon>
+						<v-icon size="18">mdi-chevron-left</v-icon>
 					</v-btn>
 				</div>
 
@@ -130,9 +124,7 @@
 						新建分析会话
 					</v-btn>
 				</div>
-			</div></v-card
-		>
-	</v-dialog>
+	</aside>
 	<!-- Confirm Dialog -->
 	<v-dialog v-model="showDeleteConfirm" max-width="360">
 		<v-card rounded="xl">
@@ -191,14 +183,12 @@ async function handleCreateNewSession() {
 	if (!store.currentAgentId) return;
 	try {
 		await store.createNewSession(store.currentAgentId);
-		store.chatSidebarCollapsed = true;
 	} catch (e) {
 		console.error('创建会话失败', e);
 	}
 }
 
 async function handleSelectSession(session: ChatSession) {
-	store.chatSidebarCollapsed = true;
 	if (store.currentSession?.id === session.id) return;
 	try {
 		await store.selectSession(session);
@@ -263,9 +253,13 @@ async function confirmDelete() {
 .chat-sidebar {
 	display: flex;
 	flex-direction: column;
-	max-height: min(560px, 75dvh);
+	flex: none;
+	width: 260px;
+	height: 100%;
+	min-height: 0;
 	background: white;
-	padding: 8px;
+	border-right: 1px solid #e8edf2;
+	padding: 8px 0;
 }
 /* ── Header ─────────────────────────────────────────────────────────────────── */
 .sidebar-header {
@@ -296,6 +290,7 @@ async function confirmDelete() {
 /* ── Session list ────────────────────────────────────────────────────────────── */
 .session-list {
 	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
 	padding: 0 8px;
 }

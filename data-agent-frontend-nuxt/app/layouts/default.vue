@@ -93,7 +93,9 @@
 						<button
 							class="bar-action"
 							aria-label="历史会话"
-							@click="chat.chatSidebarCollapsed = false"
+							:aria-pressed="!chat.chatSidebarCollapsed"
+							:title="chat.chatSidebarCollapsed ? '展开历史会话' : '收起历史会话'"
+							@click="chat.chatSidebarCollapsed = !chat.chatSidebarCollapsed"
 						>
 							<v-icon size="18">mdi-history</v-icon><span>历史会话</span>
 						</button>

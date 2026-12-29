@@ -360,6 +360,8 @@ watch(
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
+	/* 让列表里绝对定位的元素（例如评分星星隐藏的 radio）留在列表自己的滚动区里，不撑高外层页面 */
+	position: relative;
 }
 
 .messages-inner {

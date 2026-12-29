@@ -230,7 +230,11 @@ onUnmounted(() => {
 	height: 100%;
 	min-width: 0;
 }
+.chat-page {
+	display: flex;
+}
 .chat-body {
+	flex: 1;
 	display: flex;
 	flex-direction: column;
 	background: #fff;

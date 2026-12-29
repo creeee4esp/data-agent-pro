@@ -106,7 +106,8 @@ export const useChatStore = defineStore('chat', () => {
 	const isReportStreaming = ref(false);
 
 	// ── Chat sidebar collapse state ─────────────────────────────────────────────
-	const chatSidebarCollapsed = ref(true);
+	/** 聊天页左侧的历史会话栏默认展开 */
+	const chatSidebarCollapsed = ref(false);
 
 	// ── Agent info (set by layout) ──────────────────────────────────────────────
 	const currentAgentId = ref<number | undefined>(undefined);
