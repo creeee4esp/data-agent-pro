@@ -65,6 +65,8 @@ class BenchmarkReportWriterTest {
 		JsonNode json = new ObjectMapper().readTree(dir.resolve("report.json").toFile());
 
 		assertEquals("legacy", json.path("run").path("linkerName").asText());
+		assertEquals("false", json.at("/run/questionEvidence").asText());
+		assertEquals(1, json.at("/run/questionsWithEvidence").asInt());
 		assertEquals("2026-10-15T15:30:00", json.path("run").path("startedAt").asText());
 		assertEquals(0.5, json.path("summary").path("overall").path("fullHitRate").path("2").asDouble(), 1e-9);
 		JsonNode q1 = json.path("questions").get(0);
@@ -82,6 +84,7 @@ class BenchmarkReportWriterTest {
 		// 列顺序：题数 | 全命中@1 | 全命中@2 | 召回率@1 | 召回率@2 | P50 | P95
 		assertTrue(md.contains("| 全部 | 2 | 0.0% | 50.0% | 25.0% | 50.0% | 10 | 30 |"), md);
 		assertTrue(md.contains("| metric | 1 |"), md);
+		assertTrue(md.contains("| 题集提示 | 关闭（原题中 1 题有提示） |"), md);
 		// q2 在 K=2 没有全命中，出现在失败清单；q1 不出现
 		assertTrue(md.contains("- **q2** 召回率 0.0%"), md);
 		assertFalse(md.contains("- **q1**"), md);
@@ -101,10 +104,33 @@ class BenchmarkReportWriterTest {
 		BenchmarkConfig config = BenchmarkConfig.from(props, Collections.singletonMap("BENCHMARK_DB_PASSWORD", "s3"));
 
 		assertEquals("multi-route", config.getLabel());
+		assertTrue(config.isQuestionEvidence());
+		assertFalse(config.isEvidenceRecall());
 		assertEquals(Arrays.asList(5, 10, 20), config.getKs()); // 排序后
 		assertEquals("s3", config.getDbPassword()); // 环境变量优先
 		assertEquals(Paths.get("../tools/dataset-gen/questions/m0.jsonl"), config.getQuestionsFile());
 		assertEquals("jdbc:mysql://127.0.0.1:3306/enterprise_dw", config.displayJdbcUrl());
+	}
+
+	@Test
+	void config_evidenceFlagsAreIndependentAndRejectTypos() {
+		Map<String, String> props = Map.of("benchmark.question-evidence", "false", "benchmark.evidence-recall", "true");
+		BenchmarkConfig config = BenchmarkConfig.from(props, Map.of());
+		assertFalse(config.isQuestionEvidence());
+		assertTrue(config.isEvidenceRecall());
+		for (String key : props.keySet()) {
+			IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+					() -> BenchmarkConfig.from(Map.of(key, "flase"), Map.of()));
+			assertTrue(error.getMessage().contains(key));
+		}
+	}
+
+	@Test
+	void config_modelIsOptionalUntilRequired() {
+		BenchmarkConfig config = BenchmarkConfig.from(Map.of("benchmark.chat.model", "  "), Map.of());
+		IllegalArgumentException error = assertThrows(IllegalArgumentException.class, config::requireChatModel);
+		assertTrue(error.getMessage().contains("benchmark.chat.model"));
+		BenchmarkConfig.from(Map.of("benchmark.chat.model", "test-model"), Map.of()).requireChatModel();
 	}
 
 	@Test
@@ -141,6 +167,8 @@ class BenchmarkReportWriterTest {
 			.tableCount(44)
 			.questionsFile("m0.jsonl")
 			.questionCount(2)
+			.questionEvidence(false)
+			.questionsWithEvidence(1)
 			.ks(KS)
 			.embeddingModel("fake")
 			.tableTopK(10)

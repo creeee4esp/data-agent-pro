@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import com.alibaba.cloud.ai.dataagent.service.schemalink.AgenticSchemaLinker;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.LinkedSchema;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkRequest;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinker;
@@ -55,13 +56,16 @@ class SchemaRecallBenchmarkIT {
 	@Test
 	void runBenchmark() throws Exception {
 		BenchmarkConfig config = BenchmarkConfig.from(System.getProperties(), System.getenv());
+		if (AgenticSchemaLinker.NAME.equals(config.getLinker())) {
+			config.requireChatModel();
+		}
 		LocalDateTime startedAt = LocalDateTime.now().withNano(0);
 		List<BenchmarkQuestion> questions = QuestionLoader.load(config.getQuestionsFile());
 
 		try (BenchmarkEnvironment env = BenchmarkEnvironment.initialize(config)) {
 			SchemaLinker linker = SchemaLinkerRegistry.create(config.getLinker(), env);
 			long callsBeforeQueries = env.getEmbeddingModel().getMissCount();
-			List<QuestionResult> results = runQuestions(linker, questions);
+			List<QuestionResult> results = runQuestions(linker, questions, config.isQuestionEvidence());
 			long queryCalls = env.getEmbeddingModel().getMissCount() - callsBeforeQueries;
 
 			// 可复现性：用一个全新的环境（新的向量库、重新初始化）再跑一遍，逐题比较召回结果
@@ -70,7 +74,7 @@ class SchemaRecallBenchmarkIT {
 			if (config.isVerifyDeterminism()) {
 				try (BenchmarkEnvironment second = BenchmarkEnvironment.initialize(config)) {
 					List<QuestionResult> rerun = runQuestions(SchemaLinkerRegistry.create(config.getLinker(), second),
-							questions);
+							questions, config.isQuestionEvidence());
 					differences = QuestionResult.compareRankings(results, rerun);
 					deterministic = differences.isEmpty();
 				}
@@ -86,6 +90,8 @@ class SchemaRecallBenchmarkIT {
 				.tableCount(env.getTableCount())
 				.questionsFile(config.getQuestionsFile().toString())
 				.questionCount(questions.size())
+				.questionEvidence(config.isQuestionEvidence())
+				.questionsWithEvidence(questions.stream().filter(BenchmarkQuestion::hasEvidence).count())
 				.ks(config.getKs())
 				.embeddingModel(config.getEmbeddingModel())
 				.tableTopK(env.getProperties().getVectorStore().getTableTopkLimit())
@@ -120,14 +126,11 @@ class SchemaRecallBenchmarkIT {
 	}
 
 	/** 逐题调用召回并计时。直接用原问题作为 canonicalQuery，不经过 LLM 改写，排除随机性。 */
-	private static List<QuestionResult> runQuestions(SchemaLinker linker, List<BenchmarkQuestion> questions) {
+	static List<QuestionResult> runQuestions(SchemaLinker linker, List<BenchmarkQuestion> questions,
+			boolean questionEvidence) {
 		List<QuestionResult> results = new ArrayList<>();
 		for (BenchmarkQuestion q : questions) {
-			SchemaLinkRequest request = SchemaLinkRequest.builder()
-				.datasourceId(BenchmarkEnvironment.DATASOURCE_ID)
-				.canonicalQuery(q.getQuestion())
-				.evidence(q.getEvidence())
-				.build();
+			SchemaLinkRequest request = q.linkRequest(questionEvidence);
 			long start = System.nanoTime();
 			LinkedSchema linked = linker.link(request);
 			long elapsed = (System.nanoTime() - start) / 1_000_000;

@@ -39,6 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
 import com.alibaba.cloud.ai.dataagent.bo.schema.ResultSetBO;
@@ -53,6 +54,7 @@ import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import com.alibaba.cloud.ai.dataagent.service.llm.impls.StreamLlmService;
 import com.alibaba.cloud.ai.dataagent.service.nl2sql.Nl2SqlService;
 import com.alibaba.cloud.ai.dataagent.service.nl2sql.Nl2SqlServiceImpl;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.LinkedSchema;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkRequest;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinker;
@@ -77,7 +79,8 @@ import org.junit.jupiter.api.Test;
  * 端到端评测：召回 → 补外键 → 大模型精选表（fineSelect）→ 生成 SQL → 执行 → 与 gold / alt_sqls 的执行结果比较。
  * <p>
  * 除召回外，各步都直接调用生产代码（{@code SchemaService#buildSchemaFromDocuments}、{@link Nl2SqlService}）。
- * 省略意图识别、问题改写、规划、语义一致性检查等节点：直接用原问题，题集的 evidence 作为业务口径。SQL 执行报错时，用生产的修复 prompt 重试
+ * 省略意图识别、问题改写、规划、语义一致性检查等节点。默认使用题集的 evidence，可用
+ * {@code -Dbenchmark.question-evidence=false} 关闭，独立于知识检索。SQL 执行报错时，用生产的修复 prompt 重试
  * {@value #MAX_FIX} 次。
  * <p>
  * 运行（需要对话模型，缓存命中时不计费）：
@@ -101,6 +104,7 @@ class EndToEndBenchmarkIT {
 	@Test
 	void runEndToEnd() throws Exception {
 		BenchmarkConfig config = BenchmarkConfig.from(System.getProperties(), System.getenv());
+		config.requireChatModel();
 		LocalDateTime startedAt = LocalDateTime.now().withNano(0);
 		List<BenchmarkQuestion> questions = QuestionLoader.load(config.getQuestionsFile());
 
@@ -126,36 +130,40 @@ class EndToEndBenchmarkIT {
 			// 证据召回（-Dbenchmark.evidence-recall=true）：把知识语料写进向量库，每题调用生产的
 			// EvidenceRecallNode
 			// （大模型改写问题 → 检索业务知识和智能体知识 → 格式化），结果作为精选表和生成 SQL 的 evidence
-			EvidenceRecallNode evidenceNode = null;
-			if (Boolean.getBoolean("benchmark.evidence-recall")) {
+			Function<String, String> retrieve = null;
+			if (config.isEvidenceRecall()) {
 				Path corpus = Paths
 					.get(System.getProperty("benchmark.knowledge.dir", "../tools/dataset-gen/knowledge"));
 				KnowledgeCorpusLoader corpusLoader = KnowledgeCorpusLoader.load(env, corpus, EVIDENCE_AGENT_ID);
-				evidenceNode = new EvidenceRecallNode(llm, env.getVectorStoreService(), new JsonParseUtil(llm),
-						corpusLoader.mapper(),
+				EvidenceRecallNode evidenceNode = new EvidenceRecallNode(llm, env.getVectorStoreService(),
+						new JsonParseUtil(llm), corpusLoader.mapper(),
 						new AgentKnowledgeRetriever(env.getVectorStoreService(), env.getProperties()));
+				retrieve = question -> recallEvidence(evidenceNode, question);
 			}
 
 			List<Map<String, Object>> rows = new ArrayList<>();
 			for (BenchmarkQuestion q : questions) {
-				rows.add(runQuestion(q, linker, env, nl2Sql, dbConfig, accessor, enricher, evidenceNode));
+				rows.add(runQuestion(q, linker, env.getSchemaService(), nl2Sql, dbConfig, accessor, enricher,
+						config.isQuestionEvidence(), retrieve));
 			}
 
-			Map<String, Object> summary = summarize(rows, questions);
+			Map<String, Object> summary = summarize(rows);
 			CachingChatModel chat = env.getChatModel();
 			Map<String, Object> run = new LinkedHashMap<>();
 			run.put("label", config.getLabel());
 			run.put("linker", config.getLinker());
 			run.put("joinGraph", enricher != null);
-			run.put("evidenceRecall", evidenceNode != null);
+			run.put("questionEvidence", config.isQuestionEvidence());
+			run.put("evidenceRecall", config.isEvidenceRecall());
 			run.put("dataset", config.displayJdbcUrl());
 			run.put("tables", env.getTableCount());
+			run.put("questionsFile", config.getQuestionsFile().toString());
 			run.put("questions", questions.size());
 			run.put("chatModel", config.getChatModel());
-			run.put("chatCalls", chat == null ? 0 : chat.getCalls());
-			run.put("chatMisses", chat == null ? 0 : chat.getMisses());
-			run.put("promptTokens", chat == null ? 0 : chat.getPromptTokens());
-			run.put("completionTokens", chat == null ? 0 : chat.getCompletionTokens());
+			run.put("chatCalls", chat.getCalls());
+			run.put("chatMisses", chat.getMisses());
+			run.put("promptTokens", chat.getPromptTokens());
+			run.put("completionTokens", chat.getCompletionTokens());
 			Path dir = write(config.getReportDir().resolveSibling("e2e-benchmark"), startedAt, config.getLabel(), run,
 					summary, rows);
 			log.info("End-to-end '{}' done: {} -> {}", config.getLabel(), summary.get("overall"), dir.toAbsolutePath());
@@ -163,39 +171,39 @@ class EndToEndBenchmarkIT {
 		}
 	}
 
-	private static Map<String, Object> runQuestion(BenchmarkQuestion q, SchemaLinker linker, BenchmarkEnvironment env,
+	static Map<String, Object> runQuestion(BenchmarkQuestion q, SchemaLinker linker, SchemaService schemaService,
 			Nl2SqlService nl2Sql, DbConfigBO dbConfig, Accessor accessor, JoinPathEnricher enricher,
-			EvidenceRecallNode evidenceNode) {
+			boolean questionEvidence, Function<String, String> retrieve) {
 		Map<String, Object> row = new LinkedHashMap<>();
 		row.put("id", q.getId());
 		row.put("tags", q.getTags());
+		row.put("hasQuestionEvidence", q.hasEvidence());
 		long start = System.nanoTime();
 		String stage = "recall";
 		try {
 			// ① 召回
-			LinkedSchema linked = linker.link(SchemaLinkRequest.builder()
-				.datasourceId(BenchmarkEnvironment.DATASOURCE_ID)
-				.canonicalQuery(q.getQuestion())
-				.evidence(q.getEvidence())
-				.build());
+			SchemaLinkRequest request = q.linkRequest(questionEvidence);
+			LinkedSchema linked = linker.link(request);
 			row.put("recallFullHit", coversAny(q, linked.getTableNames()));
 
-			// ①b 证据召回：题集自带的 evidence 在前，召回的知识在后
+			// ①b 只使用已过滤的提示。知识检索仍只接收原问题，结果供精选、生成和修复共用。
 			stage = "evidence";
-			String evidence = q.getEvidence() == null ? "" : q.getEvidence();
-			if (evidenceNode != null) {
-				String recalled = recallEvidence(evidenceNode, q.getQuestion());
+			String evidence = request.getEvidence();
+			String source = evidence.isEmpty() ? "none" : "question";
+			if (retrieve != null) {
+				String recalled = retrieve.apply(q.getQuestion());
 				row.put("recalledEvidence", recalled);
-				if (!recalled.isEmpty() && !"无".equals(recalled)) {
+				if (recalled != null && !recalled.isBlank() && !"无".equals(recalled.strip())) {
+					source = evidence.isEmpty() ? "retrieved" : "both";
 					evidence = evidence.isEmpty() ? recalled : evidence + "\n" + recalled;
 				}
 			}
+			row.put("evidenceSource", source);
 			// ② 补外键关联的表，组装 SchemaDTO（与 TableRelationNode 相同）
 			stage = "fineSelect";
 			SchemaDTO schema = new SchemaDTO();
-			env.getSchemaService()
-				.buildSchemaFromDocuments(null, new ArrayList<>(linked.getColumnDocuments()),
-						new ArrayList<>(linked.getTableDocuments()), schema);
+			schemaService.buildSchemaFromDocuments(null, new ArrayList<>(linked.getColumnDocuments()),
+					new ArrayList<>(linked.getTableDocuments()), schema);
 
 			// ③ 大模型精选表
 			SchemaDTO[] selected = { schema };
@@ -385,22 +393,23 @@ class EndToEndBenchmarkIT {
 		return names;
 	}
 
-	private static Map<String, Object> summarize(List<Map<String, Object>> rows, List<BenchmarkQuestion> questions) {
+	static Map<String, Object> summarize(List<Map<String, Object>> rows) {
 		Map<String, Object> summary = new LinkedHashMap<>();
 		summary.put("overall", rates(rows));
+		// 按原题是否带提示分组，切换提示开关后，两组的分母保持一致（包括提前失败的题）。
+		Map<String, List<Map<String, Object>>> byQuestionEvidence = new LinkedHashMap<>();
 		Map<String, List<Map<String, Object>>> byTag = new TreeMap<>();
 		for (Map<String, Object> row : rows) {
+			String group = Boolean.TRUE.equals(row.get("hasQuestionEvidence")) ? "present" : "absent";
+			byQuestionEvidence.computeIfAbsent(group, k -> new ArrayList<>()).add(row);
 			@SuppressWarnings("unchecked")
 			List<String> tags = (List<String>) row.get("tags");
 			for (String tag : tags) {
 				byTag.computeIfAbsent(tag, k -> new ArrayList<>()).add(row);
 			}
 		}
-		Map<String, Object> tagRates = new LinkedHashMap<>();
-		for (Map.Entry<String, List<Map<String, Object>>> e : byTag.entrySet()) {
-			tagRates.put(e.getKey(), rates(e.getValue()));
-		}
-		summary.put("byTag", tagRates);
+		summary.put("byQuestionEvidence", groupRates(byQuestionEvidence));
+		summary.put("byTag", groupRates(byTag));
 		Map<String, Integer> stages = new TreeMap<>();
 		for (Map<String, Object> row : rows) {
 			Object stage = row.get("failStage");
@@ -410,6 +419,12 @@ class EndToEndBenchmarkIT {
 		}
 		summary.put("failStages", stages);
 		return summary;
+	}
+
+	private static Map<String, Object> groupRates(Map<String, List<Map<String, Object>>> groups) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		groups.forEach((name, group) -> result.put(name, rates(group)));
+		return result;
 	}
 
 	private static Map<String, Object> rates(List<Map<String, Object>> rows) {
@@ -468,6 +483,13 @@ class EndToEndBenchmarkIT {
 				"\nEX = 允许多出来的列；EX(严格) = 列也必须完全一致；EX(近似) = 在 EX 基础上不比较行顺序、数值允许 0.1% 相对误差；列精确率 = 标准答案列数 / 结果列数（宽松匹配的题上取平均）。\n");
 		md.append("\n| 分组 | 题数 | EX | EX(严格) | EX(近似) | 列精确率 | 召回全命中 | 精选后全命中 |\n|---|---|---|---|---|---|---|---|\n");
 		appendRow(md, "全部", summary.get("overall"));
+		Map<?, ?> byEvidence = (Map<?, ?>) summary.get("byQuestionEvidence");
+		if (byEvidence.containsKey("present")) {
+			appendRow(md, "原题有提示", byEvidence.get("present"));
+		}
+		if (byEvidence.containsKey("absent")) {
+			appendRow(md, "原题无提示", byEvidence.get("absent"));
+		}
 		@SuppressWarnings("unchecked")
 		Map<String, Object> byTag = (Map<String, Object>) summary.get("byTag");
 		for (Map.Entry<String, Object> e : byTag.entrySet()) {
