@@ -138,10 +138,26 @@ def step_bind():
 
 
 def step_init():
+    """提交初始化任务（后台执行），每 10 秒查询一次进度，直到结束；失败时报错退出。"""
     start = time.time()
     print("init schema (large: several minutes with a warm cache, 25-35 min without) ...", flush=True)
-    resp = call("POST", f"/api/agent/{AGENT_ID}/datasources/init", timeout=4 * 3600)
-    print("init:", resp, f"{(time.time() - start) / 60:.1f} min")
+    resp = call("POST", f"/api/agent/{AGENT_ID}/datasources/init", timeout=120)
+    job = data_of(resp)
+    print("init:", resp.get("message"), "job", job and job.get("id"), flush=True)
+    last = None
+    while job and job.get("status") in ("PENDING", "RUNNING"):
+        time.sleep(10)
+        job = data_of(call("GET", f"/api/agent/{AGENT_ID}/datasources/init/status"))
+        if not job:
+            raise RuntimeError("init job disappeared")
+        line = (f"  {job['status']} {job.get('phase') or ''} tables {job['tableDone']}/{job['tableTotal']}"
+                f" docs {job['docDone']}/{job['docTotal']}")
+        if line != last:
+            print(line, f"({(time.time() - start) / 60:.1f} min)", flush=True)
+            last = line
+    if not job or job.get("status") != "SUCCEEDED":
+        raise RuntimeError(f"init failed: {job and job.get('errorMsg')}")
+    print("init: succeeded", f"{(time.time() - start) / 60:.1f} min")
 
 
 def read_jsonl(name):

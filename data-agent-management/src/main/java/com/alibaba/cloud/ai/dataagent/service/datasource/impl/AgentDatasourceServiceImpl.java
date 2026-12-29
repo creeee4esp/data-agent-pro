@@ -23,6 +23,7 @@ import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceTablesMapper;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import java.util.List;
 import java.util.Optional;
@@ -46,42 +47,34 @@ public class AgentDatasourceServiceImpl implements AgentDatasourceService {
 	private final AgentDatasourceTablesMapper tablesMapper;
 
 	@Override
-	public Boolean initializeSchemaForAgentWithDatasource(Long agentId, Integer datasourceId, List<String> tables) {
+	public void initializeSchema(Long agentId, Integer datasourceId, List<String> tables, SchemaInitProgress progress)
+			throws Exception {
 		Assert.notNull(agentId, "Agent ID cannot be null");
 		Assert.notNull(datasourceId, "Datasource ID cannot be null");
 		Assert.notEmpty(tables, "Tables cannot be empty");
-		try {
-			String agentIdStr = String.valueOf(agentId);
-			log.info("Initializing schema for agent: {} with datasource: {}, tables: {}", agentIdStr, datasourceId,
-					tables);
+		log.info("Initializing schema for agent: {} with datasource: {}, tables: {}", agentId, datasourceId,
+				tables.size());
 
-			// Get data source information
-			Datasource datasource = datasourceService.getDatasourceById(datasourceId);
-			if (datasource == null) {
-				throw new RuntimeException("Datasource not found with id: " + datasourceId);
-			}
-
-			// Create database configuration
-			DbConfigBO dbConfig = datasourceService.getDbConfig(datasource);
-
-			// Create SchemaInitRequest
-			SchemaInitRequest schemaInitRequest = new SchemaInitRequest();
-			schemaInitRequest.setDbConfig(dbConfig);
-			List<String> sharedTables = tablesMapper.getSelectedTablesByDatasourceId(datasourceId);
-			List<String> tablesToInitialize = sharedTables.isEmpty() ? tables : sharedTables;
-			schemaInitRequest.setTables(tablesToInitialize);
-
-			log.info("Created SchemaInitRequest for agent: {}, datasource: {}, tableCount: {}", agentIdStr,
-					datasourceId, tablesToInitialize.size());
-
-			// Call the original initialization method
-			return schemaService.schema(datasourceId, schemaInitRequest);
-
+		// Get data source information
+		Datasource datasource = datasourceService.getDatasourceById(datasourceId);
+		if (datasource == null) {
+			throw new IllegalStateException("Datasource not found with id: " + datasourceId);
 		}
-		catch (Exception e) {
-			log.error("Failed to initialize schema for agent: {} with datasource: {}", agentId, datasourceId, e);
-			throw new RuntimeException("Failed to initialize schema for agent " + agentId + ": " + e.getMessage(), e);
-		}
+
+		// Create database configuration
+		DbConfigBO dbConfig = datasourceService.getDbConfig(datasource);
+
+		// Create SchemaInitRequest
+		SchemaInitRequest schemaInitRequest = new SchemaInitRequest();
+		schemaInitRequest.setDbConfig(dbConfig);
+		List<String> sharedTables = tablesMapper.getSelectedTablesByDatasourceId(datasourceId);
+		List<String> tablesToInitialize = sharedTables.isEmpty() ? tables : sharedTables;
+		schemaInitRequest.setTables(tablesToInitialize);
+
+		log.info("Created SchemaInitRequest for agent: {}, datasource: {}, tableCount: {}", agentId, datasourceId,
+				tablesToInitialize.size());
+
+		schemaService.initialize(datasourceId, schemaInitRequest, progress);
 	}
 
 	@Override

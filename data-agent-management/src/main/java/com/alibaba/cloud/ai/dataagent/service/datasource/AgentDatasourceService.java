@@ -16,12 +16,17 @@
 package com.alibaba.cloud.ai.dataagent.service.datasource;
 
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
 import java.util.List;
 
 public interface AgentDatasourceService {
 
-	/** Initialize agent's database schema using datasource */
-	Boolean initializeSchemaForAgentWithDatasource(Long agentId, Integer datasourceId, List<String> tables);
+	/**
+	 * 初始化数据源的表和列向量。表的范围是这个数据源被所有智能体选中的表的并集（向量按数据源存储），没有时用 {@code tables}。
+	 * 同步执行，出错时抛出异常；页面和启动时都通过 {@code SchemaInitJobService} 在后台调用。
+	 */
+	void initializeSchema(Long agentId, Integer datasourceId, List<String> tables, SchemaInitProgress progress)
+			throws Exception;
 
 	List<AgentDatasource> getAgentDatasource(Long agentId);
 

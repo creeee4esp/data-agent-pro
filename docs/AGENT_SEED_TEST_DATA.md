@@ -153,7 +153,7 @@ python tools/seed/seed_dataagent.py business knowledge wait verify
 | `embedding` | `test: {'success': True, ...}`，然后激活成功 |
 | `datasource` | `test: {'success': True, 'message': '连接测试成功' ...}` |
 | `bind` | `tables in datasource:` 与第 2 步表数一致，`select tables: ... 更新成功` |
-| `init` | `Schema初始化成功`。large 档整个请求可能持续数分钟，期间不要中断，也不要在页面上再点"初始化" |
+| `init` | `init: succeeded`。初始化在后台执行，脚本每 10 秒打印一次进度；large 档可能持续数分钟到半小时。中途中断脚本不影响后台任务，重新执行 `init` 会接着等同一个任务 |
 | `business` | `business knowledge added: 59`（与示例数据里重名的 1 条会跳过） |
 | `knowledge` | 提交 1,071 条，后端异步向量化 |
 | `wait` | 最终 `knowledge embedding finished`；示例数据里的几条 PENDING 记录由后端定时任务处理，最多再等 5 分钟 |

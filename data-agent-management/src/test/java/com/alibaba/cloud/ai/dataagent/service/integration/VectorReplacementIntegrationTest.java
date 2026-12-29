@@ -92,6 +92,23 @@ class VectorReplacementIntegrationTest {
 	}
 
 	@Test
+	void replacementReportsEachWrittenBatch() {
+		DataAgentProperties properties = new DataAgentProperties();
+		properties.getVectorStore().setWriteBatchSize(2);
+		AgentVectorStoreService batched = new AgentVectorStoreServiceImpl(vectorStore, Optional.empty(), properties,
+				new DynamicFilterService(null, null), new MetadataDocumentRetriever(new StandardEnvironment()));
+		List<Integer> batches = new java.util.ArrayList<>();
+
+		batched.replaceDocumentsByMetadata(identityMetadata,
+				List.of(new Document("订单一", identityMetadata), new Document("订单二", identityMetadata),
+						new Document("订单三", identityMetadata), new Document("订单四", identityMetadata),
+						new Document("订单五", identityMetadata)),
+				batches::add);
+
+		assertThat(batches).containsExactly(2, 2, 1);
+	}
+
+	@Test
 	void qaKnowledgeReembeddingUsesTheRealAtomicReplacementPath() throws Exception {
 		AgentKnowledge knowledge = new AgentKnowledge();
 		knowledge.setId(11);

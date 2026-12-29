@@ -21,6 +21,7 @@ import org.springframework.ai.vectorstore.filter.Filter;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 public interface AgentVectorStoreService {
 
@@ -73,7 +74,16 @@ public interface AgentVectorStoreService {
 	 * Replace all documents selected by metadata without deleting the currently usable
 	 * documents before the new vectors have been written successfully.
 	 */
-	void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents);
+	default void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents) {
+		replaceDocumentsByMetadata(metadata, documents, count -> {
+		});
+	}
+
+	/**
+	 * 同 {@link #replaceDocumentsByMetadata(Map, List)}，每写完一批新文档调用一次
+	 * {@code onWritten}，参数是这一批的文档数。
+	 */
+	void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents, IntConsumer onWritten);
 
 	void addDocuments(String agentId, List<Document> documents);
 

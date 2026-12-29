@@ -18,9 +18,12 @@ package com.alibaba.cloud.ai.dataagent.controller;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.ToggleDatasourceDTO;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.UpdateDatasourceTablesDTO;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
+import com.alibaba.cloud.ai.dataagent.entity.SchemaInitJob;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
 import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitJobService;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import java.util.List;
 import java.util.Optional;
@@ -42,46 +45,50 @@ public class AgentDatasourceController {
 
 	private final AgentDatasourceService agentDatasourceService;
 
+	private final SchemaInitJobService schemaInitJobService;
+
 	/**
-	 * Initialize agent's database Schema to vector storage Corresponds to the "Initialize
-	 * Information Source" function on the frontend
+	 * 提交数据源初始化任务（schema init job spec 4.1），立即返回任务。数据源已有未结束的任务时返回那个任务。
 	 */
 	@PostMapping("/init")
-	public ApiResponse<?> initSchema(@PathVariable Long agentId) {
-		// 防止前端恶意请求，dto数据应该在后端获取
+	public ApiResponse<SchemaInitJob> initSchema(@PathVariable Long agentId) {
+		AgentDatasource agentDatasource;
 		try {
-			AgentDatasource agentDatasource = agentDatasourceService.getCurrentAgentDatasource(agentId);
-			log.info("Initializing schema for agent: {}", agentId);
-
-			// Extract data source ID and table list from request
-			Integer datasourceId = agentDatasource.getDatasourceId();
-			List<String> tables = Optional.ofNullable(agentDatasource.getSelectTables()).orElse(List.of());
-
-			// Validate request parameters
-			if (datasourceId == null) {
-				throw new InvalidInputException("数据源ID不能为空");
-			}
-
-			if (tables.isEmpty()) {
-				throw new InvalidInputException("表列表不能为空");
-			}
-
-			// Execute Schema initialization
-			Boolean result = agentDatasourceService.initializeSchemaForAgentWithDatasource(agentId, datasourceId,
-					tables);
-
-			if (result) {
-				log.info("Successfully initialized schema for agent: {}, tables: {}", agentId, tables.size());
-				return ApiResponse.success("Schema初始化成功");
-			}
-			else {
-				throw new InternalServerException("Schema初始化失败");
-			}
+			agentDatasource = agentDatasourceService.getCurrentAgentDatasource(agentId);
 		}
-		catch (Exception e) {
-			log.error("Failed to initialize schema for agent: {}", agentId, e);
-			throw new InternalServerException("Schema初始化失败：%s".formatted(e.getMessage()));
+		catch (IllegalStateException e) {
+			throw new InvalidInputException("当前智能体没有启用的数据源，请先绑定并启用数据源");
 		}
+		Integer datasourceId = agentDatasource.getDatasourceId();
+		List<String> tables = Optional.ofNullable(agentDatasource.getSelectTables()).orElse(List.of());
+		if (datasourceId == null) {
+			throw new InvalidInputException("数据源ID不能为空");
+		}
+		if (tables.isEmpty()) {
+			throw new InvalidInputException("表列表不能为空");
+		}
+		try {
+			SchemaInitJobService.Submission submission = schemaInitJobService.submit(agentId, datasourceId, tables,
+					SchemaInitJobStatus.Trigger.MANUAL);
+			return ApiResponse.success(submission.created() ? "已开始初始化" : "已有初始化任务在进行", submission.job());
+		}
+		catch (RuntimeException e) {
+			log.error("Failed to submit schema init job for agent: {}", agentId, e);
+			throw new InternalServerException("提交初始化任务失败：%s".formatted(e.getMessage()));
+		}
+	}
+
+	/** 当前启用数据源最近一次的初始化任务；没有启用的数据源或从没初始化过时 data 为 null。 */
+	@GetMapping("/init/status")
+	public ApiResponse<SchemaInitJob> getInitStatus(@PathVariable Long agentId) {
+		Integer datasourceId;
+		try {
+			datasourceId = agentDatasourceService.getCurrentAgentDatasource(agentId).getDatasourceId();
+		}
+		catch (IllegalStateException e) {
+			return ApiResponse.success("当前智能体没有启用的数据源", null);
+		}
+		return ApiResponse.success("操作成功", datasourceId == null ? null : schemaInitJobService.latest(datasourceId));
 	}
 
 	/** Get list of data sources configured for agent */

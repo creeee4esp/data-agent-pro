@@ -20,6 +20,7 @@ import com.alibaba.cloud.ai.dataagent.entity.Agent;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
@@ -28,6 +29,7 @@ import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitJobService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -68,6 +70,8 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 	private final ExecutorService executorService;
 
 	private final KnowledgeEmbeddingQueue embeddingQueue;
+
+	private final SchemaInitJobService schemaInitJobService;
 
 	private final DataAgentProperties properties;
 
@@ -208,7 +212,8 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 					boolean initialized = initializeAgentDataSource(agent);
 					if (initialized) {
 						successCount++;
-						log.info("Successfully initialized agent: {} (ID: {})", agent.getName(), agent.getId());
+						log.info("Schema vectors ready or init job submitted for agent: {} (ID: {})", agent.getName(),
+								agent.getId());
 					}
 					else {
 						failureCount++;
@@ -262,19 +267,13 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 				return true;
 			}
 
-			log.info("Initializing agent {} with datasource {} and {} tables", agentId, datasourceId, tables.size());
-
-			Boolean result = agentDatasourceService.initializeSchemaForAgentWithDatasource(agentId, datasourceId,
-					tables);
-
-			if (result) {
-				log.info("Successfully initialized datasource for agent {} with {} tables", agentId, tables.size());
-				return true;
-			}
-			else {
-				log.error("Failed to initialize datasource for agent {}", agentId);
-				return false;
-			}
+			log.info("Submitting schema init job for agent {} with datasource {} and {} tables", agentId, datasourceId,
+					tables.size());
+			SchemaInitJobService.Submission submission = schemaInitJobService.submit(agentId, datasourceId, tables,
+					SchemaInitJobStatus.Trigger.STARTUP);
+			log.info("Schema init job {} for datasource {} ({})", submission.job().getId(), datasourceId,
+					submission.created() ? "submitted" : "already active");
+			return true;
 
 		}
 		catch (Exception e) {

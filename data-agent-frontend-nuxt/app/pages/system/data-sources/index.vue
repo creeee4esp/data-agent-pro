@@ -49,13 +49,43 @@
 					prepend-icon="mdi-upload"
 					class="text-none px-6"
 					elevation="0"
-					:loading="initStatus"
+					:loading="initSubmitting"
+					:disabled="initJobActive"
 					@click="handleInitDatasource"
 				>
-					{{ initStatus ? '初始化中...' : '初始化当前智能体数据源' }}
+					{{ initButtonText }}
 				</v-btn>
 			</div>
 		</header>
+
+		<v-card
+			v-if="agentId && initJob"
+			variant="flat"
+			border
+			class="rounded-lg mb-4 pa-4"
+		>
+			<div class="d-flex align-center ga-3">
+				<v-icon :color="initJobColor">{{ initJobIcon }}</v-icon>
+				<div class="flex-grow-1" style="min-width: 0">
+					<div class="text-body-2 font-weight-medium">数据源初始化</div>
+					<div
+						class="text-body-2 text-medium-emphasis text-truncate"
+						:title="initJobText"
+					>
+						{{ initJobText }}
+					</div>
+				</div>
+			</div>
+			<v-progress-linear
+				v-if="initJobActive"
+				class="mt-3"
+				color="primary"
+				rounded
+				height="6"
+				:model-value="initJobPercent ?? 0"
+				:indeterminate="initJobPercent === null"
+			/>
+		</v-card>
 
 		<v-card variant="flat" border class="rounded-lg">
 			<v-data-table
@@ -265,6 +295,12 @@
 <script setup lang="ts">
 import datasourceService, { type Datasource } from '@/services/datasource';
 import agentDatasourceService from '@/services/agentDatasource';
+import {
+	isJobActive,
+	jobProgress,
+	jobStatusText,
+	type SchemaInitJob,
+} from '@/utils/schemaInitJob';
 import DatasourceFormDialog from './DatasourceFormDialog.vue';
 import ForeignKeyDialog from './ForeignKeyDialog.vue';
 import ExpandedTableManager from './ExpandedTableManager.vue';
@@ -285,8 +321,34 @@ const selectedTables = ref<Record<number, string[]>>({});
 const loadingTablesId = ref<number | null>(null);
 const tableFetchError = ref<Record<number, boolean>>({});
 const updatingTablesId = ref<number | null>(null);
-const initStatus = ref(false);
+const initSubmitting = ref(false);
+const initJob = ref<SchemaInitJob | null>(null);
 const activeDatasourceId = ref<number | null>(null);
+
+// 初始化任务进行中时轮询状态（schema init job spec 第 5 节）
+const INIT_POLL_MS = 3000;
+let initPollTimer: ReturnType<typeof setTimeout> | null = null;
+let disposed = false;
+const initJobActive = computed(() => isJobActive(initJob.value));
+const initJobText = computed(() => jobStatusText(initJob.value));
+const initJobPercent = computed(() => jobProgress(initJob.value));
+const initJobColor = computed(() => {
+	const status = initJob.value?.status;
+	if (status === 'SUCCEEDED') return 'success';
+	if (status === 'FAILED') return 'error';
+	return 'primary';
+});
+const initJobIcon = computed(() => {
+	const status = initJob.value?.status;
+	if (status === 'SUCCEEDED') return 'mdi-check-circle';
+	if (status === 'FAILED') return 'mdi-alert-circle';
+	return 'mdi-progress-clock';
+});
+const initButtonText = computed(() => {
+	if (initJobActive.value) return '初始化中...';
+	if (initJob.value?.status === 'FAILED') return '重新初始化';
+	return '初始化当前智能体数据源';
+});
 
 const agentId = computed(() => {
 	const id = route.params.agentId || route.query.agentId;
@@ -583,13 +645,57 @@ async function updateTables(item: Datasource) {
 			tables: selectedTables.value[item.id] ?? [],
 		});
 		if (res.success) {
-			$tip(`已保存 ${selectedTables.value[item.id]?.length ?? 0} 个表`);
+			const count = selectedTables.value[item.id]?.length ?? 0;
+			$tip(agentId.value ? `已保存 ${count} 个表，重新初始化后生效` : `已保存 ${count} 个表`);
 		} else {
 			$tip(res.message || '更新失败', { color: 'error', icon: 'mdi-alert-circle' });
 		}
 	} finally {
 		updatingTablesId.value = null;
 	}
+}
+
+function stopInitPolling() {
+	if (initPollTimer) {
+		clearTimeout(initPollTimer);
+		initPollTimer = null;
+	}
+}
+
+function scheduleInitPoll() {
+	stopInitPolling();
+	if (!disposed) initPollTimer = setTimeout(pollInitStatus, INIT_POLL_MS);
+}
+
+/** 更新任务；任务从进行中变成结束时弹出提示，未结束时继续轮询 */
+function applyInitJob(job: SchemaInitJob | null) {
+	const wasActive = isJobActive(initJob.value);
+	initJob.value = job;
+	if (wasActive && job && !isJobActive(job)) {
+		if (job.status === 'SUCCEEDED') $tip('数据源初始化完成');
+		else $tip(jobStatusText(job), { color: 'error', icon: 'mdi-alert-circle' });
+	}
+	if (isJobActive(job)) scheduleInitPoll();
+	else stopInitPolling();
+}
+
+async function pollInitStatus() {
+	if (!agentId.value || disposed) return;
+	try {
+		const res = await agentDatasourceService.getInitStatus(agentId.value);
+		if (disposed) return;
+		if (res.success) applyInitJob(res.data ?? null);
+		else if (initJobActive.value) scheduleInitPoll();
+	} catch {
+		// 网络抖动：任务还在进行时继续轮询
+		if (initJobActive.value) scheduleInitPoll();
+	}
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+	const data = (error as { data?: { message?: string } } | null)?.data;
+	if (data?.message) return data.message;
+	return error instanceof Error && error.message ? error.message : fallback;
 }
 
 async function handleInitDatasource() {
@@ -600,7 +706,7 @@ async function handleInitDatasource() {
 		});
 		return;
 	}
-	initStatus.value = true;
+	initSubmitting.value = true;
 	try {
 		if (activeDatasourceId.value == null) await fetchActiveDatasourceForAgent();
 		const activeRes = await agentDatasourceService.getActiveAgentDatasource(
@@ -626,23 +732,30 @@ async function handleInitDatasource() {
 			return;
 		}
 		const res = await agentDatasourceService.initSchema(agentId.value);
-		if (res.success) $tip('初始化数据源成功');
-		else
+		if (res.success && res.data) {
+			applyInitJob(res.data);
+			$tip(res.message || '已开始初始化');
+		} else
 			$tip(res.message || '初始化数据源失败', {
 				color: 'error',
 				icon: 'mdi-alert-circle',
 			});
 	} catch (error: unknown) {
-		const errMsg = error instanceof Error ? error.message : '初始化数据源失败';
-		$tip(errMsg, { color: 'error', icon: 'mdi-alert-circle' });
+		$tip(errorMessage(error, '初始化数据源失败'), { color: 'error', icon: 'mdi-alert-circle' });
 	} finally {
-		initStatus.value = false;
+		initSubmitting.value = false;
 	}
 }
 
 onMounted(() => {
 	fetchDatasources();
 	fetchActiveDatasourceForAgent();
+	pollInitStatus();
+});
+
+onBeforeUnmount(() => {
+	disposed = true;
+	stopInitPolling();
 });
 </script>
 

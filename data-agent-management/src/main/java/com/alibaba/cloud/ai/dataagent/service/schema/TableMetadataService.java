@@ -54,39 +54,42 @@ public class TableMetadataService {
 	 */
 	public void batchEnrichTableMetadata(List<TableInfoBO> tables, DbConfigBO dbConfig,
 			Map<String, List<String>> foreignKeyMap) throws Exception {
+		batchEnrichTableMetadata(tables, dbConfig, foreignKeyMap, SchemaInitProgress.NONE);
+	}
 
-		// 1. 批量获取所有表的列信息
-		Map<String, List<ColumnInfoBO>> tableColumnsMap = fetchTableColumns(tables, dbConfig);
+	/**
+	 * 同 {@link #batchEnrichTableMetadata(List, DbConfigBO, Map)}，每读完一张表的列和样本值调用一次
+	 * {@link SchemaInitProgress#tableRead()}。
+	 */
+	public void batchEnrichTableMetadata(List<TableInfoBO> tables, DbConfigBO dbConfig,
+			Map<String, List<String>> foreignKeyMap, SchemaInitProgress progress) throws Exception {
+		Accessor accessor = accessorFactory.getAccessorByDbConfig(dbConfig);
+		Map<String, List<ColumnInfoBO>> tableColumnsMap = new HashMap<>();
+		Map<String, Map<String, List<String>>> allTablesSampleData = new HashMap<>();
 
-		// 2. 批量获取所有表的列样本数据
-		Map<String, Map<String, List<String>>> allTablesSampleData = batchGetSampleDataForTables(dbConfig,
-				tableColumnsMap);
+		// 逐表读取列信息和样本数据，每读完一张表汇报一次进度
+		for (TableInfoBO table : tables) {
+			List<ColumnInfoBO> columns = fetchTableColumns(table, dbConfig, accessor);
+			tableColumnsMap.put(table.getName(), columns);
+			allTablesSampleData.put(table.getName(), columns.isEmpty() ? new HashMap<>()
+					: fetchTableSampleData(dbConfig, accessor, table.getName(), columns));
+			progress.tableRead();
+		}
 
-		// 3. 处理每个表的元数据
+		// 处理每个表的元数据
 		enrichTablesWithMetadata(tables, tableColumnsMap, allTablesSampleData, foreignKeyMap);
 	}
 
 	/**
-	 * 批量获取所有表的列信息
-	 * @param tables 表列表
-	 * @param dbConfig 数据库配置
-	 * @return 表名到列信息的映射
+	 * 获取一张表的列信息
 	 * @throws Exception 获取列信息失败时抛出异常
 	 */
-	private Map<String, List<ColumnInfoBO>> fetchTableColumns(List<TableInfoBO> tables, DbConfigBO dbConfig)
+	private List<ColumnInfoBO> fetchTableColumns(TableInfoBO table, DbConfigBO dbConfig, Accessor accessor)
 			throws Exception {
-		Map<String, List<ColumnInfoBO>> tableColumnsMap = new HashMap<>();
-		Accessor accessor = accessorFactory.getAccessorByDbConfig(dbConfig);
-
-		for (TableInfoBO table : tables) {
-			DbQueryParameter tableDqp = DbQueryParameter.from(dbConfig)
-				.setSchema(dbConfig.getSchema())
-				.setTable(table.getName());
-			List<ColumnInfoBO> columnInfoBOS = accessor.showColumns(dbConfig, tableDqp);
-			tableColumnsMap.put(table.getName(), columnInfoBOS);
-		}
-
-		return tableColumnsMap;
+		DbQueryParameter tableDqp = DbQueryParameter.from(dbConfig)
+			.setSchema(dbConfig.getSchema())
+			.setTable(table.getName());
+		return accessor.showColumns(dbConfig, tableDqp);
 	}
 
 	/**
@@ -180,44 +183,6 @@ public class TableMetadataService {
 	private void setTableForeignKeys(TableInfoBO table, Map<String, List<String>> foreignKeyMap) {
 		List<String> foreignKeys = foreignKeyMap.getOrDefault(table.getName(), new ArrayList<>());
 		table.setForeignKey(String.join("、", foreignKeys));
-	}
-
-	/**
-	 * 批量获取多个表的样本数据，减少数据库查询次数
-	 * @param dbConfig 数据库配置
-	 * @param tableColumnsMap 表名到列信息的映射
-	 * @return 表名到列样本数据的映射
-	 */
-	private Map<String, Map<String, List<String>>> batchGetSampleDataForTables(DbConfigBO dbConfig,
-			Map<String, List<ColumnInfoBO>> tableColumnsMap) {
-
-		// 外层Map 键:表名，值:该表的列样本数据Map
-		// 内层Map 键:列名，值:该列的样本数据
-		// 示例数据
-		// "users": {
-		// "id": ["1", "2", "3"],
-		// "name": ["张三", "李四", "王五"],
-		// "email": ["zhang@example.com", "li@example.com", "wang@example.com"]
-		// }
-		// }
-		Map<String, Map<String, List<String>>> result = new HashMap<>();
-		Accessor accessor = accessorFactory.getAccessorByDbConfig(dbConfig);
-
-		// 为每个表的数据列生成样本数据
-		for (Map.Entry<String, List<ColumnInfoBO>> entry : tableColumnsMap.entrySet()) {
-			String tableName = entry.getKey();
-			List<ColumnInfoBO> columns = entry.getValue();
-
-			if (columns.isEmpty()) {
-				result.put(tableName, new HashMap<>());
-				continue;
-			}
-
-			Map<String, List<String>> tableSampleData = fetchTableSampleData(dbConfig, accessor, tableName, columns);
-			result.put(tableName, tableSampleData);
-		}
-
-		return result;
 	}
 
 	/**

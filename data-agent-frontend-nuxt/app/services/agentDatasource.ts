@@ -16,6 +16,7 @@
 
 import { $fetch } from 'ofetch';
 import type { Datasource } from './datasource';
+import type { SchemaInitJob } from '@/utils/schemaInitJob';
 
 export interface ApiResponse<T> {
 	success: boolean;
@@ -41,13 +42,21 @@ const BASE_URL_FUNC = (agentId: string) => `/api/agent/${agentId}/datasources`;
 
 class AgentDatasourceService {
 	/**
-	 * 初始化数据源Schema
+	 * 提交数据源初始化任务，立即返回任务；已有未结束的任务时返回那个任务
 	 * @param agentId 智能体ID
 	 */
-	async initSchema(agentId: string): Promise<ApiResponse<null>> {
-		return await $fetch<ApiResponse<null>>(`${BASE_URL_FUNC(agentId)}/init`, {
+	async initSchema(agentId: string): Promise<ApiResponse<SchemaInitJob>> {
+		return await $fetch<ApiResponse<SchemaInitJob>>(`${BASE_URL_FUNC(agentId)}/init`, {
 			method: 'POST',
 		});
+	}
+
+	/**
+	 * 当前启用数据源最近一次的初始化任务；从没初始化过时 data 为空
+	 * @param agentId 智能体ID
+	 */
+	async getInitStatus(agentId: string): Promise<ApiResponse<SchemaInitJob | null>> {
+		return await $fetch<ApiResponse<SchemaInitJob | null>>(`${BASE_URL_FUNC(agentId)}/init/status`);
 	}
 
 	/**

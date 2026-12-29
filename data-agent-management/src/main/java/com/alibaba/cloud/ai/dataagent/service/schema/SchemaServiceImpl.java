@@ -128,63 +128,71 @@ public class SchemaServiceImpl implements SchemaService {
 
 	@Override
 	public Boolean schema(Integer datasourceId, SchemaInitRequest schemaInitRequest) throws Exception {
-		log.info("Starting schema initialization for datasource: {}", datasourceId);
-		DbConfigBO config = schemaInitRequest.getDbConfig();
-		DbQueryParameter dqp = DbQueryParameter.from(config)
-			.setSchema(config.getSchema())
-			.setTables(schemaInitRequest.getTables());
-
 		try {
-			// 根据当前DbConfig获取Accessor
-			Accessor dbAccessor = accessorFactory.getAccessorByDbConfig(config);
-
-			// 处理外键
-			log.debug("Fetching foreign keys for datasource: {}", datasourceId);
-			List<ForeignKeyInfoBO> foreignKeys = dbAccessor.showForeignKeys(config, dqp);
-			log.info("Found {} foreign keys for datasource: {}", foreignKeys.size(), datasourceId);
-
-			Map<String, List<String>> foreignKeyMap = buildForeignKeyMap(foreignKeys);
-			log.debug("Built foreign key map with {} entries for datasource: {}", foreignKeyMap.size(), datasourceId);
-
-			// 处理表和列
-			log.debug("Fetching tables for datasource: {}", datasourceId);
-			List<TableInfoBO> tables = dbAccessor.fetchTables(config, dqp);
-			log.info("Found  tables for datasource: {}", tables.size(), datasourceId);
-
-			if (tables.size() > 5) {
-				// 对于大量表，使用并行处理
-				log.info("Processing {} tables in parallel mode for datasource: {}", tables.size(), datasourceId);
-				processTablesInParallel(tables, config, foreignKeyMap);
-			}
-			else {
-				// 对于少量表，使用批量处理
-				log.info("Processing {} tables in batch mode for datasource: {}", tables.size(), datasourceId);
-				tableMetadataService.batchEnrichTableMetadata(tables, config, foreignKeyMap);
-			}
-
-			log.info("Successfully processed all tables for datasource: {}", datasourceId);
-
-			// 转换为文档
-			List<Document> columnDocs = convertColumnsToDocuments(datasourceId, tables);
-			List<Document> tableDocs = convertTablesToDocuments(datasourceId, tables);
-
-			// 表家族分组，写入文档 metadata
-			Map<String, String> families = TableFamilyClassifier.classify(tables);
-			putFamilyId(tableDocs, DocumentMetadataConstant.NAME, families);
-			putFamilyId(columnDocs, DocumentMetadataConstant.TABLE_NAME, families);
-			markRepresentativeColumns(columnDocs);
-
-			// 存储文档
-			log.info("Storing  columns and {} tables for datasource: {}", columnDocs.size(), tableDocs.size(),
-					datasourceId);
-			replaceSchemaDocuments(datasourceId, columnDocs, tableDocs);
-			log.info("Successfully stored all documents for datasource: {}", datasourceId);
+			initialize(datasourceId, schemaInitRequest, SchemaInitProgress.NONE);
 			return true;
 		}
 		catch (Exception e) {
 			log.error("Failed to process schema for datasource: {}", datasourceId, e);
 			return false;
 		}
+	}
+
+	@Override
+	public void initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest, SchemaInitProgress progress)
+			throws Exception {
+		log.info("Starting schema initialization for datasource: {}", datasourceId);
+		DbConfigBO config = schemaInitRequest.getDbConfig();
+		DbQueryParameter dqp = DbQueryParameter.from(config)
+			.setSchema(config.getSchema())
+			.setTables(schemaInitRequest.getTables());
+
+		// 根据当前DbConfig获取Accessor
+		Accessor dbAccessor = accessorFactory.getAccessorByDbConfig(config);
+
+		// 处理外键
+		log.debug("Fetching foreign keys for datasource: {}", datasourceId);
+		List<ForeignKeyInfoBO> foreignKeys = dbAccessor.showForeignKeys(config, dqp);
+		log.info("Found {} foreign keys for datasource: {}", foreignKeys.size(), datasourceId);
+
+		Map<String, List<String>> foreignKeyMap = buildForeignKeyMap(foreignKeys);
+		log.debug("Built foreign key map with {} entries for datasource: {}", foreignKeyMap.size(), datasourceId);
+
+		// 处理表和列
+		log.debug("Fetching tables for datasource: {}", datasourceId);
+		List<TableInfoBO> tables = dbAccessor.fetchTables(config, dqp);
+		log.info("Found {} tables for datasource: {}", tables.size(), datasourceId);
+		progress.reading(tables.size());
+
+		if (tables.size() > 5) {
+			// 对于大量表，使用并行处理
+			log.info("Processing {} tables in parallel mode for datasource: {}", tables.size(), datasourceId);
+			processTablesInParallel(tables, config, foreignKeyMap, progress);
+		}
+		else {
+			// 对于少量表，使用批量处理
+			log.info("Processing {} tables in batch mode for datasource: {}", tables.size(), datasourceId);
+			tableMetadataService.batchEnrichTableMetadata(tables, config, foreignKeyMap, progress);
+		}
+
+		log.info("Successfully processed all tables for datasource: {}", datasourceId);
+
+		// 转换为文档
+		List<Document> columnDocs = convertColumnsToDocuments(datasourceId, tables);
+		List<Document> tableDocs = convertTablesToDocuments(datasourceId, tables);
+
+		// 表家族分组，写入文档 metadata
+		Map<String, String> families = TableFamilyClassifier.classify(tables);
+		putFamilyId(tableDocs, DocumentMetadataConstant.NAME, families);
+		putFamilyId(columnDocs, DocumentMetadataConstant.TABLE_NAME, families);
+		markRepresentativeColumns(columnDocs);
+
+		// 存储文档
+		log.info("Storing {} columns and {} tables for datasource: {}", columnDocs.size(), tableDocs.size(),
+				datasourceId);
+		progress.writing(columnDocs.size() + tableDocs.size());
+		replaceSchemaDocuments(datasourceId, columnDocs, tableDocs, progress);
+		log.info("Successfully stored all documents for datasource: {}", datasourceId);
 	}
 
 	/**
@@ -221,7 +229,7 @@ public class SchemaServiceImpl implements SchemaService {
 	 * @throws Exception 处理失败时抛出异常
 	 */
 	private void processTablesInParallel(List<TableInfoBO> tables, DbConfigBO config,
-			Map<String, List<String>> foreignKeyMap) throws Exception {
+			Map<String, List<String>> foreignKeyMap, SchemaInitProgress progress) throws Exception {
 
 		// 根据CPU核心数确定并行度，但不超过表的数量
 		int parallelism = Math.min(Runtime.getRuntime().availableProcessors() * 2, tables.size());
@@ -238,7 +246,7 @@ public class SchemaServiceImpl implements SchemaService {
 				log.debug("Processing batch of {} tables", batch.size());
 
 				// 批量处理当前批次的表
-				tableMetadataService.batchEnrichTableMetadata(batch, config, foreignKeyMap);
+				tableMetadataService.batchEnrichTableMetadata(batch, config, foreignKeyMap, progress);
 				log.debug("Successfully processed batch of {} tables", batch.size());
 			}
 			catch (Exception e) {
@@ -286,7 +294,8 @@ public class SchemaServiceImpl implements SchemaService {
 
 	}
 
-	protected void replaceSchemaDocuments(Integer datasourceId, List<Document> columns, List<Document> tables) {
+	protected void replaceSchemaDocuments(Integer datasourceId, List<Document> columns, List<Document> tables,
+			SchemaInitProgress progress) {
 		List<Document> replacementDocuments = new ArrayList<>(columns.size() + tables.size());
 		replacementDocuments.addAll(columns);
 		replacementDocuments.addAll(tables);
@@ -294,7 +303,7 @@ public class SchemaServiceImpl implements SchemaService {
 			throw new IllegalStateException("Refusing to replace existing schema vectors with an empty schema");
 		}
 		agentVectorStoreService.replaceDocumentsByMetadata(Map.of(Constant.DATASOURCE_ID, datasourceId.toString()),
-				replacementDocuments);
+				replacementDocuments, progress::docsWritten);
 	}
 
 	protected Map<String, List<String>> buildForeignKeyMap(List<ForeignKeyInfoBO> foreignKeys) {

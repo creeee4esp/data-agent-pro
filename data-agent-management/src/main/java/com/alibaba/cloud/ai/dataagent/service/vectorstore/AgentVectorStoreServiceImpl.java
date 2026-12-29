@@ -36,6 +36,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
 
 import java.util.*;
+import java.util.function.IntConsumer;
 
 import static com.alibaba.cloud.ai.dataagent.service.vectorstore.DynamicFilterService.buildFilterExpressionString;
 
@@ -128,9 +129,16 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 	 * 档 2.4 万个 schema 文档一次写入会超过 ES 默认的 100 MB 请求上限（413）。
 	 */
 	private void addInBatches(List<Document> documents) {
+		addInBatches(documents, count -> {
+		});
+	}
+
+	private void addInBatches(List<Document> documents, IntConsumer onWritten) {
 		int batchSize = Math.max(1, dataAgentProperties.getVectorStore().getWriteBatchSize());
 		for (int i = 0; i < documents.size(); i += batchSize) {
-			vectorStore.add(documents.subList(i, Math.min(documents.size(), i + batchSize)));
+			List<Document> batch = documents.subList(i, Math.min(documents.size(), i + batchSize));
+			vectorStore.add(batch);
+			onWritten.accept(batch.size());
 		}
 	}
 
@@ -393,7 +401,8 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 	}
 
 	@Override
-	public void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents) {
+	public void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents,
+			IntConsumer onWritten) {
 		Assert.notEmpty(metadata, "Metadata cannot be empty.");
 		Assert.notEmpty(documents, "Replacement documents cannot be empty.");
 		String filterExpression = buildFilterExpressionString(metadata);
@@ -415,7 +424,7 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 		List<String> newDocumentIds = replacementDocuments.stream().map(Document::getId).toList();
 		Set<String> newDocumentIdSet = new HashSet<>(newDocumentIds);
 		try {
-			addInBatches(replacementDocuments);
+			addInBatches(replacementDocuments, onWritten);
 			List<String> oldDocumentIds = oldDocuments.stream()
 				.map(Document::getId)
 				.filter(id -> !newDocumentIdSet.contains(id))

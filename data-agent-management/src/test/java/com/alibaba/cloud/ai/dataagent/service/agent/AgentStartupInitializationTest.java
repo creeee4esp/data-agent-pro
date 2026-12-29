@@ -21,8 +21,10 @@ import com.alibaba.cloud.ai.dataagent.entity.Agent;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.entity.BusinessKnowledge;
+import com.alibaba.cloud.ai.dataagent.entity.SchemaInitJob;
 import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
@@ -31,6 +33,7 @@ import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.KnowledgeEmbeddingQueue;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitJobService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -85,6 +88,9 @@ class AgentStartupInitializationTest {
 	@Mock
 	private ApplicationArguments applicationArguments;
 
+	@Mock
+	private SchemaInitJobService schemaInitJobService;
+
 	private AgentStartupInitialization initialization;
 
 	private KnowledgeEmbeddingQueue embeddingQueue;
@@ -103,7 +109,7 @@ class AgentStartupInitializationTest {
 		properties = new DataAgentProperties();
 		initialization = new AgentStartupInitialization(agentService, agentVectorStoreService, agentDatasourceService,
 				businessKnowledgeService, agentKnowledgeService, businessKnowledgeMapper, agentKnowledgeMapper,
-				modelConfigDataService, executorService, embeddingQueue, properties);
+				modelConfigDataService, executorService, embeddingQueue, schemaInitJobService, properties);
 	}
 
 	@Test
@@ -193,7 +199,7 @@ class AgentStartupInitializationTest {
 
 		initialization.run(applicationArguments);
 
-		verify(agentDatasourceService, never()).initializeSchemaForAgentWithDatasource(any(), any(), any());
+		verify(schemaInitJobService, never()).submit(any(), any(), any(), any());
 	}
 
 	@Test
@@ -205,12 +211,13 @@ class AgentStartupInitializationTest {
 		when(agentService.findByStatus("published")).thenReturn(List.of(agent));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(datasource);
 		when(agentVectorStoreService.hasTableDocuments(3, List.of("orders"))).thenReturn(false);
-		when(agentDatasourceService.initializeSchemaForAgentWithDatasource(1L, 3, List.of("orders"))).thenReturn(true);
+		when(schemaInitJobService.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP))
+			.thenReturn(new SchemaInitJobService.Submission(SchemaInitJob.builder().id(7L).build(), true));
 		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(null);
 
 		initialization.run(applicationArguments);
 
-		verify(agentDatasourceService).initializeSchemaForAgentWithDatasource(1L, 3, List.of("orders"));
+		verify(schemaInitJobService).submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP);
 	}
 
 	@Test

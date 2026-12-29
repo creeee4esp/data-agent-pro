@@ -22,10 +22,12 @@ import com.alibaba.cloud.ai.dataagent.entity.Datasource;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceTablesMapper;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -58,35 +60,54 @@ class AgentDatasourceServiceImplTest {
 	}
 
 	@Test
-	void testInitializeSchemaForAgentWithDatasource_success() throws Exception {
+	void initializeSchema_buildsRequestFromSharedTables() throws Exception {
 		Datasource ds = new Datasource();
 		DbConfigBO dbConfig = new DbConfigBO();
 		when(datasourceService.getDatasourceById(1)).thenReturn(ds);
 		when(datasourceService.getDbConfig(ds)).thenReturn(dbConfig);
-		when(schemaService.schema(eq(1), any(SchemaInitRequest.class))).thenReturn(true);
+		when(tablesMapper.getSelectedTablesByDatasourceId(1)).thenReturn(List.of("table1", "table2"));
+		SchemaInitProgress progress = mock(SchemaInitProgress.class);
 
-		Boolean result = service.initializeSchemaForAgentWithDatasource(1L, 1, List.of("table1"));
-		assertTrue(result);
+		service.initializeSchema(1L, 1, List.of("table1"), progress);
+
+		ArgumentCaptor<SchemaInitRequest> request = ArgumentCaptor.forClass(SchemaInitRequest.class);
+		verify(schemaService).initialize(eq(1), request.capture(), same(progress));
+		assertSame(dbConfig, request.getValue().getDbConfig());
+		assertEquals(List.of("table1", "table2"), request.getValue().getTables());
 	}
 
 	@Test
-	void testInitializeSchemaForAgentWithDatasource_datasourceNotFound() {
+	void initializeSchema_propagatesFailureCause() throws Exception {
+		Datasource ds = new Datasource();
+		when(datasourceService.getDatasourceById(1)).thenReturn(ds);
+		when(datasourceService.getDbConfig(ds)).thenReturn(new DbConfigBO());
+		when(tablesMapper.getSelectedTablesByDatasourceId(1)).thenReturn(List.of());
+		doThrow(new java.sql.SQLException("connection refused")).when(schemaService)
+			.initialize(eq(1), any(SchemaInitRequest.class), any());
+
+		Exception error = assertThrows(java.sql.SQLException.class,
+				() -> service.initializeSchema(1L, 1, List.of("table1"), SchemaInitProgress.NONE));
+		assertEquals("connection refused", error.getMessage());
+	}
+
+	@Test
+	void initializeSchema_datasourceNotFound() {
 		when(datasourceService.getDatasourceById(1)).thenReturn(null);
 
-		assertThrowsExactly(RuntimeException.class,
-				() -> service.initializeSchemaForAgentWithDatasource(1L, 1, List.of("table1")));
+		assertThrowsExactly(IllegalStateException.class,
+				() -> service.initializeSchema(1L, 1, List.of("table1"), SchemaInitProgress.NONE));
 	}
 
 	@Test
-	void testInitializeSchemaForAgentWithDatasource_nullAgentId() {
+	void initializeSchema_nullAgentId() {
 		assertThrows(IllegalArgumentException.class,
-				() -> service.initializeSchemaForAgentWithDatasource(null, 1, List.of("table1")));
+				() -> service.initializeSchema(null, 1, List.of("table1"), SchemaInitProgress.NONE));
 	}
 
 	@Test
-	void testInitializeSchemaForAgentWithDatasource_emptyTables() {
+	void initializeSchema_emptyTables() {
 		assertThrows(IllegalArgumentException.class,
-				() -> service.initializeSchemaForAgentWithDatasource(1L, 1, List.of()));
+				() -> service.initializeSchema(1L, 1, List.of(), SchemaInitProgress.NONE));
 	}
 
 	@Test

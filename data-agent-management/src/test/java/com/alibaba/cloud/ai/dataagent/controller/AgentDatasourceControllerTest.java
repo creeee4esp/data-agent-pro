@@ -18,8 +18,12 @@ package com.alibaba.cloud.ai.dataagent.controller;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.ToggleDatasourceDTO;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.UpdateDatasourceTablesDTO;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
+import com.alibaba.cloud.ai.dataagent.entity.SchemaInitJob;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
+import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitJobService;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,36 +43,87 @@ class AgentDatasourceControllerTest {
 	@Mock
 	private AgentDatasourceService agentDatasourceService;
 
+	@Mock
+	private SchemaInitJobService schemaInitJobService;
+
 	private AgentDatasourceController controller;
 
 	@BeforeEach
 	void setUp() {
-		controller = new AgentDatasourceController(agentDatasourceService);
+		controller = new AgentDatasourceController(agentDatasourceService, schemaInitJobService);
 	}
 
 	@Test
-	void initSchema_success_returnsSuccessResponse() {
+	void initSchema_submitsJobAndReturnsIt() {
 		AgentDatasource ds = new AgentDatasource();
 		ds.setDatasourceId(1);
 		ds.setSelectTables(List.of("users", "orders"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
-		when(agentDatasourceService.initializeSchemaForAgentWithDatasource(1L, 1, List.of("users", "orders")))
-			.thenReturn(true);
+		SchemaInitJob job = SchemaInitJob.builder().id(9L).status("PENDING").build();
+		when(schemaInitJobService.submit(1L, 1, List.of("users", "orders"), SchemaInitJobStatus.Trigger.MANUAL))
+			.thenReturn(new SchemaInitJobService.Submission(job, true));
 
-		ApiResponse<?> result = controller.initSchema(1L);
+		ApiResponse<SchemaInitJob> result = controller.initSchema(1L);
 
 		assertTrue(result.isSuccess());
+		assertSame(job, result.getData());
+		assertEquals("已开始初始化", result.getMessage());
 	}
 
 	@Test
-	void initSchema_initFails_throwsException() {
+	void initSchema_activeJobExists_returnsThatJob() {
 		AgentDatasource ds = new AgentDatasource();
 		ds.setDatasourceId(1);
 		ds.setSelectTables(List.of("users"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
-		when(agentDatasourceService.initializeSchemaForAgentWithDatasource(1L, 1, List.of("users"))).thenReturn(false);
+		SchemaInitJob running = SchemaInitJob.builder().id(3L).status("RUNNING").build();
+		when(schemaInitJobService.submit(1L, 1, List.of("users"), SchemaInitJobStatus.Trigger.MANUAL))
+			.thenReturn(new SchemaInitJobService.Submission(running, false));
+
+		ApiResponse<SchemaInitJob> result = controller.initSchema(1L);
+
+		assertSame(running, result.getData());
+		assertEquals("已有初始化任务在进行", result.getMessage());
+	}
+
+	@Test
+	void initSchema_submitFails_throwsException() {
+		AgentDatasource ds = new AgentDatasource();
+		ds.setDatasourceId(1);
+		ds.setSelectTables(List.of("users"));
+		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
+		when(schemaInitJobService.submit(any(), any(), any(), any())).thenThrow(new IllegalStateException("db down"));
 
 		assertThrows(InternalServerException.class, () -> controller.initSchema(1L));
+	}
+
+	@Test
+	void initSchema_noActiveDatasource_throwsInvalidInput() {
+		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenThrow(new IllegalStateException("none"));
+
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
+		verifyNoInteractions(schemaInitJobService);
+	}
+
+	@Test
+	void getInitStatus_returnsLatestJobOfActiveDatasource() {
+		AgentDatasource ds = new AgentDatasource();
+		ds.setDatasourceId(4);
+		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
+		SchemaInitJob job = SchemaInitJob.builder().id(5L).build();
+		when(schemaInitJobService.latest(4)).thenReturn(job);
+
+		assertSame(job, controller.getInitStatus(1L).getData());
+	}
+
+	@Test
+	void getInitStatus_noActiveDatasource_returnsNull() {
+		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenThrow(new IllegalStateException("none"));
+
+		ApiResponse<SchemaInitJob> result = controller.getInitStatus(1L);
+
+		assertTrue(result.isSuccess());
+		assertNull(result.getData());
 	}
 
 	@Test
@@ -78,7 +133,7 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of("users"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 
-		assertThrows(InternalServerException.class, () -> controller.initSchema(1L));
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
 	}
 
 	@Test
@@ -88,7 +143,7 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of());
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 
-		assertThrows(InternalServerException.class, () -> controller.initSchema(1L));
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
 	}
 
 	@Test

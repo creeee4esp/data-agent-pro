@@ -7,6 +7,7 @@ import com.alibaba.cloud.ai.dataagent.connector.impls.mysql.MysqlJdbcDdl;
 import com.alibaba.cloud.ai.dataagent.connector.pool.DBConnectionPoolFactory;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaServiceImpl;
 import com.alibaba.cloud.ai.dataagent.service.schema.TableMetadataService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,7 +40,8 @@ class SchemaDocuments {
             var service = new SchemaServiceImpl(executor, accessors, new TableMetadataService(accessors, json),
                     null, null, new DataAgentProperties(), null) {
                 @Override
-                protected void replaceSchemaDocuments(Integer id, List<Document> columns, List<Document> tables) {
+                protected void replaceSchemaDocuments(Integer id, List<Document> columns, List<Document> tables,
+                        SchemaInitProgress progress) {
                     for (var group : List.of(tables, columns)) {
                         for (var doc : group) {
                             try {

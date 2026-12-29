@@ -26,6 +26,13 @@ public interface SchemaService {
 
 	Boolean schema(Integer datasourceId, SchemaInitRequest schemaInitRequest) throws Exception;
 
+	/**
+	 * 读取表结构、生成并替换这个数据源的表和列向量。和 {@link #schema} 做的事一样，但出错时抛出异常（带着原因），并通过 {@code progress}
+	 * 汇报进度。
+	 */
+	void initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest, SchemaInitProgress progress)
+			throws Exception;
+
 	List<Document> getTableDocumentsByDatasource(Integer datasourceId, String query);
 
 	void extractDatabaseName(SchemaDTO schemaDTO, DbConfigBO dbConfig);

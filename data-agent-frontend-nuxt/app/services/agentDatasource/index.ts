@@ -21,6 +21,7 @@
 import axios from 'axios';
 import type { ApiResponse } from './common';
 import type { AgentDatasource } from './datasource';
+import type { SchemaInitJob } from '@/utils/schemaInitJob';
 
 /**
  * @description 切换数据源状态的 DTO
@@ -49,17 +50,26 @@ const BASE_URL_FUNC = (agentId: string) => `/api/agent/${agentId}/datasources`;
  */
 class AgentDatasourceService {
   /**
-   * @description 初始化数据源 Schema
+   * @description 提交数据源初始化任务，立即返回任务；已有未结束的任务时返回那个任务
    * @param {string} agentId - 智能体 ID
-   * @returns {Promise<ApiResponse<null>>} 操作结果
+   * @returns {Promise<ApiResponse<SchemaInitJob>>} 任务
    */
-  async initSchema(agentId: string): Promise<ApiResponse<null>> {
+  async initSchema(agentId: string): Promise<ApiResponse<SchemaInitJob>> {
     try {
-      const response = await axios.post<ApiResponse<null>>(`${BASE_URL_FUNC(agentId)}/init`);
+      const response = await axios.post<ApiResponse<SchemaInitJob>>(`${BASE_URL_FUNC(agentId)}/init`);
       return response.data;
     } catch (error) {
       throw new Error(`初始化Schema失败: ${error}`);
     }
+  }
+
+  /**
+   * @description 当前启用数据源最近一次的初始化任务；从没初始化过时 data 为空
+   * @param {string} agentId - 智能体 ID
+   */
+  async getInitStatus(agentId: string): Promise<ApiResponse<SchemaInitJob | null>> {
+    const response = await axios.get<ApiResponse<SchemaInitJob | null>>(`${BASE_URL_FUNC(agentId)}/init/status`);
+    return response.data;
   }
 
   /**

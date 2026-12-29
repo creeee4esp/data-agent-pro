@@ -82,6 +82,27 @@ public class DataAgentProperties {
 	 */
 	private KnowledgeEmbedding knowledgeEmbedding = new KnowledgeEmbedding();
 
+	/**
+	 * 数据源初始化后台任务，前缀 spring.ai.alibaba.data-agent.schema-init（schema init job spec
+	 * 4.3、4.4）
+	 */
+	private SchemaInit schemaInit = new SchemaInit();
+
+	@Getter
+	@Setter
+	public static class SchemaInit {
+
+		/** 同时执行几个数据源的初始化任务。 */
+		private int concurrency = 2;
+
+		/** 执行中多久写一次进度和心跳。 */
+		private Duration heartbeatInterval = Duration.ofSeconds(5);
+
+		/** 心跳超过这么久没有更新的未结束任务判定为中断（服务重启或进程退出）。要明显大于 heartbeatInterval。 */
+		private Duration staleAfter = Duration.ofSeconds(60);
+
+	}
+
 	@Getter
 	@Setter
 	public static class KnowledgeEmbedding {

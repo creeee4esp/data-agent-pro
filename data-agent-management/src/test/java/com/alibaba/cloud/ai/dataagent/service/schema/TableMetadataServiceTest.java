@@ -89,6 +89,31 @@ class TableMetadataServiceTest {
 	}
 
 	@Test
+	void batchEnrichTableMetadata_reportsEachTableRead() throws Exception {
+		DbConfigBO dbConfig = DbConfigBO.builder().schema("public").dialectType("mysql").build();
+		List<TableInfoBO> tables = List.of(TableInfoBO.builder().name("users").build(),
+				TableInfoBO.builder().name("empty_table").build(), TableInfoBO.builder().name("orders").build());
+
+		when(accessorFactory.getAccessorByDbConfig(dbConfig)).thenReturn(accessor);
+		when(accessor.showColumns(eq(dbConfig), any())).thenAnswer(invocation -> {
+			String table = invocation.<com.alibaba.cloud.ai.dataagent.connector.DbQueryParameter>getArgument(1)
+				.getTable();
+			return "empty_table".equals(table) ? new ArrayList<>()
+					: new ArrayList<>(List.of(ColumnInfoBO.builder().name("id").type("INT").build()));
+		});
+		when(accessor.executeSqlAndReturnObject(eq(dbConfig), any()))
+			.thenReturn(ResultSetBO.builder().column(List.of("id")).data(List.of()).build());
+		SchemaInitProgress progress = mock(SchemaInitProgress.class);
+
+		tableMetadataService.batchEnrichTableMetadata(tables, dbConfig, new HashMap<>(), progress);
+
+		verify(progress, times(3)).tableRead();
+		// 没有列的表不查样本
+		verify(accessor, times(2)).executeSqlAndReturnObject(eq(dbConfig), any());
+		assertTrue(tables.get(1).getColumns().isEmpty());
+	}
+
+	@Test
 	void batchEnrichTableMetadata_withForeignKeys_setsForeignKeyString() throws Exception {
 		DbConfigBO dbConfig = DbConfigBO.builder().schema("public").dialectType("mysql").build();
 

@@ -16,8 +16,12 @@
 package com.alibaba.cloud.ai.dataagent.service.schema;
 
 import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
+import com.alibaba.cloud.ai.dataagent.bo.schema.ColumnInfoBO;
 import com.alibaba.cloud.ai.dataagent.bo.schema.ForeignKeyInfoBO;
+import com.alibaba.cloud.ai.dataagent.bo.schema.TableInfoBO;
+import com.alibaba.cloud.ai.dataagent.connector.accessor.Accessor;
 import com.alibaba.cloud.ai.dataagent.connector.accessor.AccessorFactory;
+import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.TableDTO;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
@@ -36,6 +40,7 @@ import org.springframework.ai.vectorstore.filter.Filter;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.IntConsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -89,6 +94,64 @@ class SchemaServiceImplTest {
 		meta.put("tableName", tableName);
 		meta.put("vectorType", "COLUMN");
 		return new Document("column: " + columnName, meta);
+	}
+
+	@Test
+	void initialize_reportsProgressAndForwardsWrittenBatches() throws Exception {
+		DbConfigBO config = DbConfigBO.builder().schema("shop").dialectType("mysql").build();
+		Accessor accessor = mock(Accessor.class);
+		when(accessorFactory.getAccessorByDbConfig(config)).thenReturn(accessor);
+		when(accessor.showForeignKeys(eq(config), any())).thenReturn(List.of());
+		List<TableInfoBO> tables = List.of(TableInfoBO.builder().name("users").build(),
+				TableInfoBO.builder().name("orders").build());
+		when(accessor.fetchTables(eq(config), any())).thenReturn(tables);
+		SchemaInitProgress progress = mock(SchemaInitProgress.class);
+		doAnswer(invocation -> {
+			for (var table : tables) {
+				table.setColumns(List.of(ColumnInfoBO.builder()
+					.name("id")
+					.type("INT")
+					.tableName(table.getName())
+					.samples("[]")
+					.build()));
+				table.setPrimaryKeys(List.of());
+				table.setForeignKey("");
+				invocation.<SchemaInitProgress>getArgument(3).tableRead();
+			}
+			return null;
+		}).when(tableMetadataService).batchEnrichTableMetadata(eq(tables), eq(config), anyMap(), same(progress));
+		SchemaInitRequest request = new SchemaInitRequest();
+		request.setDbConfig(config);
+		request.setTables(List.of("users", "orders"));
+
+		schemaService.initialize(7, request, progress);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Document>> docs = ArgumentCaptor.forClass(List.class);
+		ArgumentCaptor<IntConsumer> onWritten = ArgumentCaptor.forClass(IntConsumer.class);
+		verify(agentVectorStoreService).replaceDocumentsByMetadata(eq(Map.of("datasourceId", "7")), docs.capture(),
+				onWritten.capture());
+		// 2 张表 + 2 个列
+		assertEquals(4, docs.getValue().size());
+		var order = inOrder(progress);
+		order.verify(progress).reading(2);
+		order.verify(progress, times(2)).tableRead();
+		order.verify(progress).writing(4);
+		onWritten.getValue().accept(3);
+		verify(progress).docsWritten(3);
+	}
+
+	@Test
+	void schema_returnsFalseWhereInitializeThrows() throws Exception {
+		DbConfigBO config = DbConfigBO.builder().schema("shop").dialectType("mysql").build();
+		when(accessorFactory.getAccessorByDbConfig(config)).thenThrow(new IllegalStateException("no driver"));
+		SchemaInitRequest request = new SchemaInitRequest();
+		request.setDbConfig(config);
+
+		assertFalse(schemaService.schema(7, request));
+		IllegalStateException error = assertThrows(IllegalStateException.class,
+				() -> schemaService.initialize(7, request, SchemaInitProgress.NONE));
+		assertEquals("no driver", error.getMessage());
 	}
 
 	@Test
