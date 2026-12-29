@@ -254,7 +254,9 @@ def _dws_tables(rules):
         domain, event, source, date_col, cn_event, measures = EVENTS[event_key]
         for grain in grains:
             gcols = GRAINS[grain]
-            for period in rules["periods"]:
+            # 粒度列表共用全局周期，也可用映射为每个粒度单独指定周期。
+            periods = grains[grain] if isinstance(grains, dict) else rules["periods"]
+            for period in periods:
                 expr, date_comment, cn_period = PERIODS[period]
                 name = f"dws_{domain}_{grain}_{event}_{period}"
                 cols = [f"stat_date DATE NOT NULL COMMENT '{date_comment}'"]
