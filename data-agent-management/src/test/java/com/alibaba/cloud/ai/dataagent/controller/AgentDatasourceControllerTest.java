@@ -60,14 +60,15 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of("users", "orders"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 		SchemaInitJob job = SchemaInitJob.builder().id(9L).status("PENDING").build();
-		when(schemaInitJobService.submit(1L, 1, List.of("users", "orders"), SchemaInitJobStatus.Trigger.MANUAL))
+		when(schemaInitJobService.submit(1L, 1, List.of("users", "orders"), SchemaInitJobStatus.Trigger.MANUAL,
+				SchemaInitJobStatus.Mode.INCREMENTAL))
 			.thenReturn(new SchemaInitJobService.Submission(job, true));
 
-		ApiResponse<SchemaInitJob> result = controller.initSchema(1L);
+		ApiResponse<SchemaInitJob> result = controller.initSchema(1L, "INCREMENTAL");
 
 		assertTrue(result.isSuccess());
 		assertSame(job, result.getData());
-		assertEquals("已开始初始化", result.getMessage());
+		assertEquals("已开始同步", result.getMessage());
 	}
 
 	@Test
@@ -77,13 +78,14 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of("users"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 		SchemaInitJob running = SchemaInitJob.builder().id(3L).status("RUNNING").build();
-		when(schemaInitJobService.submit(1L, 1, List.of("users"), SchemaInitJobStatus.Trigger.MANUAL))
+		when(schemaInitJobService.submit(1L, 1, List.of("users"), SchemaInitJobStatus.Trigger.MANUAL,
+				SchemaInitJobStatus.Mode.INCREMENTAL))
 			.thenReturn(new SchemaInitJobService.Submission(running, false));
 
-		ApiResponse<SchemaInitJob> result = controller.initSchema(1L);
+		ApiResponse<SchemaInitJob> result = controller.initSchema(1L, "INCREMENTAL");
 
 		assertSame(running, result.getData());
-		assertEquals("已有初始化任务在进行", result.getMessage());
+		assertEquals("已有同步任务在进行", result.getMessage());
 	}
 
 	@Test
@@ -92,16 +94,17 @@ class AgentDatasourceControllerTest {
 		ds.setDatasourceId(1);
 		ds.setSelectTables(List.of("users"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
-		when(schemaInitJobService.submit(any(), any(), any(), any())).thenThrow(new IllegalStateException("db down"));
+		when(schemaInitJobService.submit(any(), any(), any(), any(), any()))
+			.thenThrow(new IllegalStateException("db down"));
 
-		assertThrows(InternalServerException.class, () -> controller.initSchema(1L));
+		assertThrows(InternalServerException.class, () -> controller.initSchema(1L, "INCREMENTAL"));
 	}
 
 	@Test
 	void initSchema_noActiveDatasource_throwsInvalidInput() {
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenThrow(new IllegalStateException("none"));
 
-		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L, "INCREMENTAL"));
 		verifyNoInteractions(schemaInitJobService);
 	}
 
@@ -133,7 +136,7 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of("users"));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 
-		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L, "INCREMENTAL"));
 	}
 
 	@Test
@@ -143,7 +146,7 @@ class AgentDatasourceControllerTest {
 		ds.setSelectTables(List.of());
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
 
-		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L));
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L, "INCREMENTAL"));
 	}
 
 	@Test
@@ -184,11 +187,43 @@ class AgentDatasourceControllerTest {
 		UpdateDatasourceTablesDTO dto = new UpdateDatasourceTablesDTO();
 		dto.setDatasourceId(1);
 		dto.setTables(List.of("users", "orders"));
+		SchemaInitJob job = SchemaInitJob.builder().id(4L).build();
+		when(schemaInitJobService.submit(1L, 1, List.of("users", "orders"), SchemaInitJobStatus.Trigger.TABLES_SAVED,
+				SchemaInitJobStatus.Mode.INCREMENTAL))
+			.thenReturn(new SchemaInitJobService.Submission(job, true));
 
-		ApiResponse<?> result = controller.updateDatasourceTables(1L, dto);
+		ApiResponse<SchemaInitJob> result = controller.updateDatasourceTables(1L, dto);
 
 		assertTrue(result.isSuccess());
+		assertSame(job, result.getData());
 		verify(agentDatasourceService).updateDatasourceTables(1L, 1, List.of("users", "orders"));
+	}
+
+	@Test
+	void updateDatasourceTables_syncSubmitFails_stillReportsTheSave() {
+		UpdateDatasourceTablesDTO dto = new UpdateDatasourceTablesDTO();
+		dto.setDatasourceId(1);
+		dto.setTables(List.of("users"));
+		when(schemaInitJobService.submit(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("x"));
+
+		ApiResponse<SchemaInitJob> result = controller.updateDatasourceTables(1L, dto);
+
+		assertTrue(result.isSuccess());
+		assertNull(result.getData());
+	}
+
+	@Test
+	void initSchema_fullMode_isPassedThrough() {
+		AgentDatasource ds = new AgentDatasource();
+		ds.setDatasourceId(1);
+		ds.setSelectTables(List.of("users"));
+		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(ds);
+		when(schemaInitJobService.submit(1L, 1, List.of("users"), SchemaInitJobStatus.Trigger.MANUAL,
+				SchemaInitJobStatus.Mode.FULL))
+			.thenReturn(new SchemaInitJobService.Submission(SchemaInitJob.builder().id(2L).build(), true));
+
+		assertTrue(controller.initSchema(1L, "full").isSuccess());
+		assertThrows(InvalidInputException.class, () -> controller.initSchema(1L, "other"));
 	}
 
 	@Test
@@ -201,6 +236,8 @@ class AgentDatasourceControllerTest {
 
 		assertTrue(result.isSuccess());
 		verify(agentDatasourceService).updateDatasourceTables(1L, 1, List.of());
+		// 选表为空时不同步
+		verifyNoInteractions(schemaInitJobService);
 	}
 
 	@Test

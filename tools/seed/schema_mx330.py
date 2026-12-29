@@ -50,6 +50,17 @@ def binding():
     return ds["datasourceId"]
 
 
+def clear_snapshot(ds):
+    """删除这个数据源的结构快照（docs/specs/2026-12-30-schema-incremental-sync-spec.md 5.2）。表不存在时跳过。"""
+    with pymysql.connect(host="127.0.0.1", user=MYSQL_USER, password=MYSQL_PASSWORD,
+                         database=DATA_AGENT_DB, connect_timeout=5) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=%s "
+                    "AND table_name='schema_doc_snapshot'", (DATA_AGENT_DB,))
+        if cur.fetchone()[0]:
+            cur.execute("DELETE FROM schema_doc_snapshot WHERE datasource_id=%s", (ds,))
+            conn.commit()
+
+
 def inventory(ds):
     with pymysql.connect(host="127.0.0.1", user=MYSQL_USER, password=MYSQL_PASSWORD,
                          database=DATA_AGENT_DB, connect_timeout=5) as conn, conn.cursor() as cur:
@@ -284,6 +295,8 @@ def run(check, folder):
         raise RuntimeError("ES 存在缺失的列向量或多余的表向量")
     if binding() != ds:
         raise RuntimeError("绑定已改变，已跳过选表")
+    # ES 已被脚本直接改写：清掉结构快照，保存选表后自动触发的增量同步会按 ES 现有文档重建快照（不重算向量）
+    clear_snapshot(ds)
     request(API+"/tables", dict(datasourceId=ds, tables=tables), timeout=180)
     if set(request(API+"/active")["data"]["selectTables"]) != set(tables):
         raise RuntimeError("ES 校验成功，但智能体选表校验未通过")

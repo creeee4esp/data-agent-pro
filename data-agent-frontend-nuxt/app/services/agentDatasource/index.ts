@@ -54,9 +54,14 @@ class AgentDatasourceService {
    * @param {string} agentId - 智能体 ID
    * @returns {Promise<ApiResponse<SchemaInitJob>>} 任务
    */
-  async initSchema(agentId: string): Promise<ApiResponse<SchemaInitJob>> {
+  async initSchema(
+    agentId: string,
+    mode: 'INCREMENTAL' | 'FULL' = 'INCREMENTAL',
+  ): Promise<ApiResponse<SchemaInitJob>> {
     try {
-      const response = await axios.post<ApiResponse<SchemaInitJob>>(`${BASE_URL_FUNC(agentId)}/init`);
+      const response = await axios.post<ApiResponse<SchemaInitJob>>(`${BASE_URL_FUNC(agentId)}/init`, null, {
+        params: { mode },
+      });
       return response.data;
     } catch (error) {
       throw new Error(`初始化Schema失败: ${error}`);

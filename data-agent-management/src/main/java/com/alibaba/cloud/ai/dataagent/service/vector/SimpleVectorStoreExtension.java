@@ -46,4 +46,14 @@ class SimpleVectorStoreExtension implements VectorStoreExtension {
 		return ((MetadataAwareSimpleVectorStore) vectorStore).updateMetadata(filter, changes);
 	}
 
+	@Override
+	public List<Document> findAllByFilter(VectorStore vectorStore, Filter.Expression filter) {
+		return ((MetadataAwareSimpleVectorStore) vectorStore).findByFilter(filter, Integer.MAX_VALUE);
+	}
+
+	@Override
+	public int mergeMetadataById(VectorStore vectorStore, Map<String, Map<String, Object>> changesById) {
+		return ((MetadataAwareSimpleVectorStore) vectorStore).mergeMetadataById(changesById);
+	}
+
 }

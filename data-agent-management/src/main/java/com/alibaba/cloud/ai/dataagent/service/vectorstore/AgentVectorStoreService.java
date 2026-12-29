@@ -82,8 +82,32 @@ public interface AgentVectorStoreService {
 	/**
 	 * 同 {@link #replaceDocumentsByMetadata(Map, List)}，每写完一批新文档调用一次
 	 * {@code onWritten}，参数是这一批的文档数。
+	 * @return 实际写入的文档（ID 和旧文档冲突时会换成新的 ID）
 	 */
-	void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents, IntConsumer onWritten);
+	List<Document> replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents,
+			IntConsumer onWritten);
+
+	/** 按条件查出全部文档（分页读取，不受单次查询条数限制），不返回向量。 */
+	List<Document> getAllDocumentsByFilter(Filter.Expression filterExpression);
+
+	/**
+	 * 写入文档（校验 metadata 归属），每写完一批调用一次 {@code onWritten}。文档 ID 已存在时覆盖。
+	 */
+	void addDocuments(String ownerId, List<Document> documents, IntConsumer onWritten);
+
+	/** 按文档 ID 删除。 */
+	void deleteDocumentsByIds(List<String> ids);
+
+	/**
+	 * 按文档 ID 合并 metadata（只覆盖给定的键，不改文本和向量）。要求 {@link #supportsMetadataUpdate()}。
+	 * @return 更新的文档数
+	 */
+	int mergeMetadataById(Map<String, Map<String, Object>> changesById);
+
+	/**
+	 * 表文档是否存储文本（并生成向量）。agentic 模式下 Elasticsearch 只存表的 metadata，文本为空。
+	 */
+	boolean storesTableText();
 
 	void addDocuments(String agentId, List<Document> documents);
 

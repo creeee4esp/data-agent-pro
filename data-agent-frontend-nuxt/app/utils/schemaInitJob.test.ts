@@ -59,24 +59,40 @@ describe('schema init job helpers', () => {
       docTotal: 24000,
       docDone: 6000,
     };
-    expect(jobStatusText(writing)).toBe('写入向量 6000/24000');
+    expect(jobStatusText(writing)).toBe('同步变化 6000/24000');
     expect(jobProgress(writing)).toBe(25);
 
-    const replacing = { ...writing, docDone: 24000 };
+    // 只有全量重建有"替换旧向量"这一步
+    expect(jobStatusText({ ...writing, docDone: 24000 })).toBe('同步变化 24000/24000');
+    const replacing = { ...writing, mode: 'FULL' as const, docDone: 24000 };
     expect(jobStatusText(replacing)).toBe('替换旧向量');
     expect(jobProgress(replacing)).toBeNull();
   });
 
   it('shows the result of a finished job', () => {
-    const done = { ...base, status: 'SUCCEEDED' as const, tableTotal: 12, finishTime: '2026-12-29T16:05:12.345' };
-    expect(jobStatusText(done)).toBe('初始化完成（2026-12-29 16:05，12 张表）');
+    const done = {
+      ...base,
+      mode: 'FULL' as const,
+      status: 'SUCCEEDED' as const,
+      tableTotal: 12,
+      finishTime: '2026-12-29T16:05:12.345',
+    };
+    expect(jobStatusText(done)).toBe('全量重建完成（2026-12-29 16:05，12 张表）');
     expect(jobProgress(done)).toBe(100);
 
     expect(jobStatusText({ ...base, status: 'FAILED', errorMsg: 'SQLException: Access denied' })).toBe(
-      '初始化失败：SQLException: Access denied',
+      '同步失败：SQLException: Access denied',
     );
-    expect(jobStatusText({ ...base, status: 'FAILED' })).toBe('初始化失败：未知原因');
-    expect(jobStatusText(null)).toBe('尚未初始化');
+    expect(jobStatusText({ ...base, status: 'FAILED' })).toBe('同步失败：未知原因');
+    expect(jobStatusText(null)).toBe('尚未同步');
+  });
+
+  it('summarises what an incremental sync changed', () => {
+    const synced = { ...base, mode: 'INCREMENTAL' as const, status: 'SUCCEEDED' as const, finishTime: '2026-12-30T09:00:00' };
+    expect(jobStatusText({ ...synced, docsAdded: 5, docsReembedded: 2, docsMetaUpdated: 0, docsDeleted: 1 })).toBe(
+      '同步完成：新增 5、重算 2、删除 1（2026-12-30 09:00）',
+    );
+    expect(jobStatusText(synced)).toBe('同步完成，没有变化（2026-12-30 09:00）');
   });
 
   it('formats backend times to minutes', () => {

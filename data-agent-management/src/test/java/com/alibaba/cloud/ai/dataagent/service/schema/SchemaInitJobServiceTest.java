@@ -26,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.SchemaGraphCache;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.sql.SQLException;
@@ -39,6 +40,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import static com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus.Mode.INCREMENTAL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,6 +74,9 @@ class SchemaInitJobServiceTest {
 	@Mock
 	private ScheduledFuture<Object> beat;
 
+	@Mock
+	private SchemaGraphCache graphCache;
+
 	private final List<Runnable> heartbeatTasks = new ArrayList<>();
 
 	private SchemaInitJobService service;
@@ -80,7 +85,7 @@ class SchemaInitJobServiceTest {
 	void setUp() {
 		DataAgentProperties.SchemaInit config = new DataAgentProperties.SchemaInit();
 		config.setStaleAfter(Duration.ofSeconds(60));
-		service = new SchemaInitJobService(mapper, agentDatasourceService, config, executor, heartbeat);
+		service = new SchemaInitJobService(mapper, agentDatasourceService, graphCache, config, executor, heartbeat);
 		// 执行器同步执行，心跳任务先存起来由测试手动触发
 		lenient().doAnswer(invocation -> {
 			invocation.<Runnable>getArgument(0).run();
@@ -104,7 +109,7 @@ class SchemaInitJobServiceTest {
 		when(mapper.selectActive(3)).thenReturn(running);
 
 		SchemaInitJobService.Submission submission = service.submit(1L, 3, List.of("orders"),
-				SchemaInitJobStatus.Trigger.MANUAL);
+				SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		assertThat(submission.created()).isFalse();
 		assertThat(submission.job()).isSameAs(running);
@@ -114,7 +119,7 @@ class SchemaInitJobServiceTest {
 
 	@Test
 	void submit_failsStaleJobsBeforeLookingForAnActiveOne() {
-		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL);
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		ArgumentCaptor<LocalDateTime> before = ArgumentCaptor.forClass(LocalDateTime.class);
 		ArgumentCaptor<LocalDateTime> now = ArgumentCaptor.forClass(LocalDateTime.class);
@@ -131,7 +136,7 @@ class SchemaInitJobServiceTest {
 		doThrow(new DuplicateKeyException("uk_schema_init_job_active")).when(mapper).insert(any());
 
 		SchemaInitJobService.Submission submission = service.submit(1L, 3, List.of("orders"),
-				SchemaInitJobStatus.Trigger.MANUAL);
+				SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		assertThat(submission.created()).isFalse();
 		assertThat(submission.job()).isSameAs(other);
@@ -144,7 +149,7 @@ class SchemaInitJobServiceTest {
 		when(mapper.selectById(11L)).thenReturn(stored);
 
 		SchemaInitJobService.Submission submission = service.submit(1L, 3, List.of("orders"),
-				SchemaInitJobStatus.Trigger.STARTUP);
+				SchemaInitJobStatus.Trigger.STARTUP, INCREMENTAL);
 
 		assertThat(submission.created()).isTrue();
 		assertThat(submission.job()).isSameAs(stored);
@@ -154,7 +159,7 @@ class SchemaInitJobServiceTest {
 		assertThat(inserted.getValue().getAgentId()).isEqualTo(1L);
 		assertThat(inserted.getValue().getTriggerType()).isEqualTo("STARTUP");
 		assertThat(inserted.getValue().getCreateTime()).isNotNull();
-		verify(agentDatasourceService).initializeSchema(eq(1L), eq(3), eq(List.of("orders")),
+		verify(agentDatasourceService).initializeSchema(eq(1L), eq(3), eq(List.of("orders")), eq(INCREMENTAL),
 				any(SchemaInitProgress.class));
 		verify(mapper).finish(eq(11L), eq("SUCCEEDED"), isNull(), any());
 		verify(beat).cancel(false);
@@ -164,9 +169,9 @@ class SchemaInitJobServiceTest {
 	void run_failure_recordsTheRootCause() throws Exception {
 		doThrow(new IllegalStateException("wrapped", new SQLException("Communications link failure")))
 			.when(agentDatasourceService)
-			.initializeSchema(any(), any(), any(), any());
+			.initializeSchema(any(), any(), any(), any(), any());
 
-		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL);
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		verify(mapper).finish(eq(11L), eq("FAILED"), eq("SQLException: Communications link failure"), any());
 		verify(beat).cancel(false);
@@ -176,16 +181,16 @@ class SchemaInitJobServiceTest {
 	void run_jobAlreadyInterrupted_doesNotInitialize() throws Exception {
 		when(mapper.markRunning(eq(11L), any())).thenReturn(0);
 
-		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL);
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
-		verify(agentDatasourceService, never()).initializeSchema(any(), any(), any(), any());
+		verify(agentDatasourceService, never()).initializeSchema(any(), any(), any(), any(), any());
 		verify(mapper, never()).finish(any(), any(), any(), any());
 	}
 
 	@Test
 	void run_heartbeatWritesTheProgressReportedSoFar() throws Exception {
 		doAnswer(invocation -> {
-			SchemaInitProgress progress = invocation.getArgument(3);
+			SchemaInitProgress progress = invocation.getArgument(4);
 			progress.reading(3);
 			progress.tableRead();
 			progress.tableRead();
@@ -198,9 +203,9 @@ class SchemaInitJobServiceTest {
 			heartbeatTasks.get(0).run();
 			progress.docsWritten(8);
 			return null;
-		}).when(agentDatasourceService).initializeSchema(any(), any(), any(), any());
+		}).when(agentDatasourceService).initializeSchema(any(), any(), any(), any(), any());
 
-		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL);
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		var order = inOrder(mapper);
 		order.verify(mapper).updateProgress(eq(11L), eq("READING"), eq(3), eq(2), eq(0), eq(0), any());
@@ -215,7 +220,7 @@ class SchemaInitJobServiceTest {
 		when(mapper.updateProgress(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
 			.thenThrow(new IllegalStateException("db busy"));
 
-		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL);
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
 
 		verify(mapper).finish(eq(11L), eq("SUCCEEDED"), isNull(), any());
 	}
@@ -224,7 +229,8 @@ class SchemaInitJobServiceTest {
 	void submit_executorRejects_marksJobFailed() {
 		doThrow(new RejectedExecutionException("shutdown")).when(executor).execute(any());
 
-		assertThatThrownBy(() -> service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL))
+		assertThatThrownBy(
+				() -> service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL))
 			.isInstanceOf(RejectedExecutionException.class);
 
 		verify(mapper).finish(eq(11L), eq("FAILED"), eq(SchemaInitJobService.SHUTTING_DOWN_MESSAGE), any());
@@ -246,6 +252,68 @@ class SchemaInitJobServiceTest {
 		String longMessage = "x".repeat(2000);
 		assertThat(SchemaInitJobService.describe(new IllegalStateException(longMessage)))
 			.hasSize(SchemaInitJobService.MAX_ERROR_LENGTH);
+	}
+
+	@Test
+	void run_recordsSyncResultAndInvalidatesTheGraphCache() throws Exception {
+		when(agentDatasourceService.initializeSchema(any(), any(), any(), any(), any()))
+			.thenReturn(new SchemaSyncService.SyncResult(5, 2, 7, 1));
+
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, SchemaInitJobStatus.Mode.FULL);
+
+		verify(agentDatasourceService).initializeSchema(eq(1L), eq(3), eq(List.of("orders")),
+				eq(SchemaInitJobStatus.Mode.FULL), any());
+		ArgumentCaptor<SchemaInitJob> inserted = ArgumentCaptor.forClass(SchemaInitJob.class);
+		verify(mapper).insert(inserted.capture());
+		assertThat(inserted.getValue().getMode()).isEqualTo("FULL");
+		var order = inOrder(mapper);
+		order.verify(mapper).updateResult(11L, 5, 2, 7, 1);
+		order.verify(mapper).finish(eq(11L), eq("SUCCEEDED"), isNull(), any());
+		verify(graphCache).invalidate(3);
+	}
+
+	@Test
+	void run_failure_stillInvalidatesTheGraphCache() throws Exception {
+		doThrow(new IllegalStateException("boom")).when(agentDatasourceService)
+			.initializeSchema(any(), any(), any(), any(), any());
+
+		service.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
+
+		verify(graphCache).invalidate(3);
+		verify(mapper, never()).updateResult(anyLong(), anyInt(), anyInt(), anyInt(), anyInt());
+	}
+
+	@Test
+	void tablesSavedWhileAJobRuns_resyncsAfterItFinishes() throws Exception {
+		SchemaInitJob running = SchemaInitJob.builder().id(5L).status("RUNNING").build();
+		when(mapper.selectActive(3)).thenReturn(running, (SchemaInitJob) null);
+
+		SchemaInitJobService.Submission submission = service.submit(2L, 3, List.of("orders", "users"),
+				SchemaInitJobStatus.Trigger.TABLES_SAVED, INCREMENTAL);
+		assertThat(submission.created()).isFalse();
+		verify(executor, never()).execute(any());
+
+		// 执行中的任务（id 5）结束
+		when(mapper.markRunning(eq(5L), any())).thenReturn(1);
+		service.run(5L, 1L, 3, List.of("orders"), INCREMENTAL);
+
+		verify(agentDatasourceService).initializeSchema(eq(2L), eq(3), eq(List.of("orders", "users")), eq(INCREMENTAL),
+				any());
+		ArgumentCaptor<SchemaInitJob> inserted = ArgumentCaptor.forClass(SchemaInitJob.class);
+		verify(mapper).insert(inserted.capture());
+		assertThat(inserted.getValue().getTriggerType()).isEqualTo("TABLES_SAVED");
+	}
+
+	@Test
+	void manualSubmitWhileAJobRuns_doesNotResync() throws Exception {
+		SchemaInitJob running = SchemaInitJob.builder().id(5L).status("RUNNING").build();
+		when(mapper.selectActive(3)).thenReturn(running);
+		service.submit(2L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.MANUAL, INCREMENTAL);
+
+		when(mapper.markRunning(eq(5L), any())).thenReturn(1);
+		service.run(5L, 1L, 3, List.of("orders"), INCREMENTAL);
+
+		verify(mapper, never()).insert(any());
 	}
 
 	@Test

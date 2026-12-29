@@ -19,11 +19,12 @@ import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.entity.Datasource;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceTablesMapper;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
-import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,7 +47,7 @@ class AgentDatasourceServiceImplTest {
 	private DatasourceService datasourceService;
 
 	@Mock
-	private SchemaService schemaService;
+	private SchemaSyncService schemaSyncService;
 
 	@Mock
 	private AgentDatasourceMapper agentDatasourceMapper;
@@ -56,7 +57,8 @@ class AgentDatasourceServiceImplTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new AgentDatasourceServiceImpl(datasourceService, schemaService, agentDatasourceMapper, tablesMapper);
+		service = new AgentDatasourceServiceImpl(datasourceService, schemaSyncService, agentDatasourceMapper,
+				tablesMapper);
 	}
 
 	@Test
@@ -68,10 +70,10 @@ class AgentDatasourceServiceImplTest {
 		when(tablesMapper.getSelectedTablesByDatasourceId(1)).thenReturn(List.of("table1", "table2"));
 		SchemaInitProgress progress = mock(SchemaInitProgress.class);
 
-		service.initializeSchema(1L, 1, List.of("table1"), progress);
+		service.initializeSchema(1L, 1, List.of("table1"), SchemaInitJobStatus.Mode.INCREMENTAL, progress);
 
 		ArgumentCaptor<SchemaInitRequest> request = ArgumentCaptor.forClass(SchemaInitRequest.class);
-		verify(schemaService).initialize(eq(1), request.capture(), same(progress));
+		verify(schemaSyncService).incremental(eq(1), request.capture(), same(progress));
 		assertSame(dbConfig, request.getValue().getDbConfig());
 		assertEquals(List.of("table1", "table2"), request.getValue().getTables());
 	}
@@ -82,11 +84,11 @@ class AgentDatasourceServiceImplTest {
 		when(datasourceService.getDatasourceById(1)).thenReturn(ds);
 		when(datasourceService.getDbConfig(ds)).thenReturn(new DbConfigBO());
 		when(tablesMapper.getSelectedTablesByDatasourceId(1)).thenReturn(List.of());
-		doThrow(new java.sql.SQLException("connection refused")).when(schemaService)
-			.initialize(eq(1), any(SchemaInitRequest.class), any());
+		doThrow(new java.sql.SQLException("connection refused")).when(schemaSyncService)
+			.full(eq(1), any(SchemaInitRequest.class), any());
 
-		Exception error = assertThrows(java.sql.SQLException.class,
-				() -> service.initializeSchema(1L, 1, List.of("table1"), SchemaInitProgress.NONE));
+		Exception error = assertThrows(java.sql.SQLException.class, () -> service.initializeSchema(1L, 1,
+				List.of("table1"), SchemaInitJobStatus.Mode.FULL, SchemaInitProgress.NONE));
 		assertEquals("connection refused", error.getMessage());
 	}
 
@@ -95,19 +97,19 @@ class AgentDatasourceServiceImplTest {
 		when(datasourceService.getDatasourceById(1)).thenReturn(null);
 
 		assertThrowsExactly(IllegalStateException.class,
-				() -> service.initializeSchema(1L, 1, List.of("table1"), SchemaInitProgress.NONE));
+				() -> service.initializeSchema(1L, 1, List.of("table1"), SchemaInitJobStatus.Mode.FULL, SchemaInitProgress.NONE));
 	}
 
 	@Test
 	void initializeSchema_nullAgentId() {
-		assertThrows(IllegalArgumentException.class,
-				() -> service.initializeSchema(null, 1, List.of("table1"), SchemaInitProgress.NONE));
+		assertThrows(IllegalArgumentException.class, () -> service.initializeSchema(null, 1, List.of("table1"),
+				SchemaInitJobStatus.Mode.FULL, SchemaInitProgress.NONE));
 	}
 
 	@Test
 	void initializeSchema_emptyTables() {
-		assertThrows(IllegalArgumentException.class,
-				() -> service.initializeSchema(1L, 1, List.of(), SchemaInitProgress.NONE));
+		assertThrows(IllegalArgumentException.class, () -> service.initializeSchema(1L, 1, List.of(),
+				SchemaInitJobStatus.Mode.FULL, SchemaInitProgress.NONE));
 	}
 
 	@Test

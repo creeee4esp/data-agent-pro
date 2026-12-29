@@ -29,8 +29,9 @@ public interface SchemaService {
 	/**
 	 * 读取表结构、生成并替换这个数据源的表和列向量。和 {@link #schema} 做的事一样，但出错时抛出异常（带着原因），并通过 {@code progress}
 	 * 汇报进度。
+	 * @return 实际写入的文档（用于重写结构快照）
 	 */
-	void initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest, SchemaInitProgress progress)
+	List<Document> initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest, SchemaInitProgress progress)
 			throws Exception;
 
 	List<Document> getTableDocumentsByDatasource(Integer datasourceId, String query);

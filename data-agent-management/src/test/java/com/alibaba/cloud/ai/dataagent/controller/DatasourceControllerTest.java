@@ -23,6 +23,8 @@ import com.alibaba.cloud.ai.dataagent.entity.LogicalRelation;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
 import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
+import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.SchemaGraphCache;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,11 +46,17 @@ class DatasourceControllerTest {
 	@Mock
 	private DatasourceService datasourceService;
 
+	@Mock
+	private SchemaSyncService schemaSyncService;
+
+	@Mock
+	private SchemaGraphCache schemaGraphCache;
+
 	private DatasourceController datasourceController;
 
 	@BeforeEach
 	void setUp() {
-		datasourceController = new DatasourceController(datasourceService);
+		datasourceController = new DatasourceController(datasourceService, schemaSyncService, schemaGraphCache);
 	}
 
 	@Test
@@ -362,6 +370,19 @@ class DatasourceControllerTest {
 		ApiResponse result = datasourceController.deleteDatasource(1);
 
 		assertTrue(result.isSuccess());
+		var order = inOrder(schemaSyncService, datasourceService, schemaGraphCache);
+		order.verify(schemaSyncService).deleteAll(1);
+		order.verify(datasourceService).deleteDatasource(1);
+		order.verify(schemaGraphCache).invalidate(1);
+	}
+
+	@Test
+	void deleteDatasource_vectorCleanupFails_stillDeletes() {
+		when(datasourceService.getDatasourceById(1)).thenReturn(Datasource.builder().id(1).build());
+		doThrow(new IllegalStateException("es down")).when(schemaSyncService).deleteAll(1);
+
+		assertTrue(datasourceController.deleteDatasource(1).isSuccess());
+		verify(datasourceService).deleteDatasource(1);
 	}
 
 	@Test

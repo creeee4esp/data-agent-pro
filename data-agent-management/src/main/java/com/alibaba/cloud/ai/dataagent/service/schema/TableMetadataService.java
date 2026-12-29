@@ -93,6 +93,36 @@ public class TableMetadataService {
 	}
 
 	/**
+	 * 增量同步用（incremental sync spec 5.1）：用已读出的列填好表的列、主键、外键，不查样本值（samples 留空）。
+	 * @param columnsByTable 表名 → 列；没有的表按无列处理
+	 */
+	public void applyStructure(List<TableInfoBO> tables, Map<String, List<ColumnInfoBO>> columnsByTable,
+			Map<String, List<String>> foreignKeyMap) {
+		for (TableInfoBO table : tables) {
+			List<ColumnInfoBO> columns = new ArrayList<>(columnsByTable.getOrDefault(table.getName(), List.of()));
+			for (ColumnInfoBO column : columns) {
+				column.setTableName(table.getName());
+			}
+			table.setColumns(columns);
+			setTablePrimaryKeys(table, columns);
+			setTableForeignKeys(table, foreignKeyMap);
+		}
+	}
+
+	/** 查一次这张表的样本值，填到它的每一列上（查询失败时各列为空列表）。 */
+	public void fillSamples(DbConfigBO dbConfig, TableInfoBO table) {
+		List<ColumnInfoBO> columns = table.getColumns();
+		if (columns == null || columns.isEmpty()) {
+			return;
+		}
+		Accessor accessor = accessorFactory.getAccessorByDbConfig(dbConfig);
+		Map<String, List<String>> samples = fetchTableSampleData(dbConfig, accessor, table.getName(), columns);
+		for (ColumnInfoBO column : columns) {
+			setColumnSamples(column, samples.getOrDefault(column.getName(), new ArrayList<>()));
+		}
+	}
+
+	/**
 	 * 为表添加元数据信息
 	 * @param tables 表列表
 	 * @param tableColumnsMap 表名到列信息的映射

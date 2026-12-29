@@ -33,6 +33,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -163,6 +164,46 @@ public class MysqlJdbcDdl extends AbstractJdbcDdl {
 		}
 
 		return columnInfoList;
+	}
+
+	@Override
+	public Map<String, List<ColumnInfoBO>> showColumnsOfTables(Connection connection, String schema,
+			List<String> tables) {
+		// 和 showColumns 相同的列和转换，多查一列表名；每批 COLUMN_QUERY_BATCH_SIZE 张表
+		String sql = "SELECT table_name, column_name, column_comment, data_type, "
+				+ "IF(column_key='PRI','true','false') AS is_primary, IF(IS_NULLABLE='NO','true','false') AS not_null \n"
+				+ "FROM information_schema.COLUMNS WHERE table_schema=%s AND table_name IN (%s) \n"
+				+ "ORDER BY table_name, ordinal_position;";
+		Map<String, List<ColumnInfoBO>> result = emptyColumnMap(tables);
+		try {
+			String catalog = quoteLiteral(connection.getCatalog(), true);
+			for (int from = 0; from < tables.size(); from += COLUMN_QUERY_BATCH_SIZE) {
+				String names = tables.subList(from, Math.min(tables.size(), from + COLUMN_QUERY_BATCH_SIZE))
+					.stream()
+					.map(table -> quoteLiteral(table, true))
+					.collect(Collectors.joining(", "));
+				String[][] resultArr = SqlExecutor.executeSqlAndReturnArr(connection, "INFORMATION_SCHEMA",
+						String.format(sql, catalog, names));
+				for (int i = 1; i < resultArr.length; i++) {
+					String[] row = resultArr[i];
+					List<ColumnInfoBO> columns = row.length == 0 ? null : result.get(row[0]);
+					if (columns == null) {
+						continue;
+					}
+					columns.add(ColumnInfoBO.builder()
+						.name(row[1])
+						.description(row[2])
+						.type(wrapType(row[3]))
+						.primary(BooleanUtils.toBoolean(row[4]))
+						.notnull(BooleanUtils.toBoolean(row[5]))
+						.build());
+				}
+			}
+		}
+		catch (SQLException e) {
+			throw new RuntimeException(e);
+		}
+		return result;
 	}
 
 	@Override

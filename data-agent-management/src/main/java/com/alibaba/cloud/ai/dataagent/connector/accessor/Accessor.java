@@ -25,7 +25,9 @@ import com.alibaba.cloud.ai.dataagent.bo.schema.TableInfoBO;
 import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
 import com.alibaba.cloud.ai.dataagent.enums.BizDataSourceTypeEnum;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Data access interface definition.
@@ -64,6 +66,20 @@ public interface Accessor {
 	List<TableInfoBO> fetchTables(DbConfigBO dbConfig, DbQueryParameter param) throws Exception;
 
 	List<ColumnInfoBO> showColumns(DbConfigBO dbConfig, DbQueryParameter param) throws Exception;
+
+	/**
+	 * 读出 {@code param.tables} 里每张表的列，结果和逐表调用 {@link #showColumns} 一致。
+	 * @return 表名 → 列（每张请求的表都有一项）
+	 */
+	default Map<String, List<ColumnInfoBO>> showColumnsOfTables(DbConfigBO dbConfig, DbQueryParameter param)
+			throws Exception {
+		Map<String, List<ColumnInfoBO>> result = new LinkedHashMap<>();
+		for (String table : param.getTables()) {
+			DbQueryParameter one = DbQueryParameter.from(dbConfig).setSchema(param.getSchema()).setTable(table);
+			result.put(table, showColumns(dbConfig, one));
+		}
+		return result;
+	}
 
 	List<ForeignKeyInfoBO> showForeignKeys(DbConfigBO dbConfig, DbQueryParameter param) throws Exception;
 

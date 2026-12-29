@@ -123,6 +123,52 @@ class ElasticsearchVectorStoreExtensionIT {
 	}
 
 	@Test
+	void findAllPagesPastOneThousandDocumentsWithoutVectors() throws Exception {
+		List<Document> tables = new java.util.ArrayList<>();
+		for (int i = 0; i < 1205; i++) {
+			tables.add(new Document("表" + i, Map.of("datasourceId", "9", "vectorType", "table", "name", "t" + i)));
+		}
+		tables.add(new Document("订单金额",
+				Map.of("datasourceId", "9", "vectorType", "column", "name", "amount", "tableName", "t1")));
+		for (int from = 0; from < tables.size(); from += 500) {
+			store.add(tables.subList(from, Math.min(tables.size(), from + 500)));
+		}
+		refresh();
+
+		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		List<Document> all = service.getAllDocumentsByFilter(b.eq("datasourceId", "9").build());
+
+		assertThat(all).hasSize(1206);
+		assertThat(all.stream().map(Document::getId).distinct().count()).isEqualTo(1206);
+		assertThat(all).allMatch(d -> d.getMetadata().get("name") != null);
+	}
+
+	@Test
+	void mergeMetadataByIdOnlyTouchesTheGivenKeys() throws Exception {
+		Document column = new Document("订单金额", Map.of("datasourceId", "9", "vectorType", "column", "name", "amount",
+				"tableName", "orders", "samples", "[\"1\"]", "primary", false));
+		store.add(List.of(column));
+		refresh();
+
+		int updated = service.mergeMetadataById(Map.of(column.getId(), Map.of("primary", true, "familyId", "orders"),
+				"missing-id", Map.of("primary", true)));
+
+		assertThat(updated).isEqualTo(1);
+		FilterExpressionBuilder b = new FilterExpressionBuilder();
+		Document stored = service.getAllDocumentsByFilter(b.eq("datasourceId", "9").build()).get(0);
+		assertThat(stored.getMetadata()).containsEntry("primary", true)
+			.containsEntry("familyId", "orders")
+			.containsEntry("samples", "[\"1\"]");
+		// 向量还在：相似度检索仍能找到
+		assertThat(store.similaritySearch(org.springframework.ai.vectorstore.SearchRequest.builder()
+			.query("订单")
+			.topK(5)
+			.similarityThreshold(0.5)
+			.filterExpression(b.eq("datasourceId", "9").build())
+			.build())).extracting(Document::getId).contains(column.getId());
+	}
+
+	@Test
 	void indexUsesFloatHnswForExactScores() throws Exception {
 		String mapping = new String(restClient.performRequest(new Request("GET", "/" + index + "/_mapping"))
 			.getEntity()

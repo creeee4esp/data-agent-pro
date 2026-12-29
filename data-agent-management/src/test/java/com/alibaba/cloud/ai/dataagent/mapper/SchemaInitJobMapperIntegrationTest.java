@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import com.alibaba.cloud.ai.dataagent.entity.SchemaInitJob;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,12 +50,17 @@ class SchemaInitJobMapperIntegrationTest {
 				  datasource_id INT NOT NULL,
 				  agent_id INT DEFAULT NULL,
 				  trigger_type VARCHAR(16) NOT NULL,
+				  mode VARCHAR(16) NOT NULL DEFAULT 'FULL',
 				  status VARCHAR(16) NOT NULL,
 				  phase VARCHAR(16) DEFAULT NULL,
 				  table_total INT NOT NULL DEFAULT 0,
 				  table_done INT NOT NULL DEFAULT 0,
 				  doc_total INT NOT NULL DEFAULT 0,
 				  doc_done INT NOT NULL DEFAULT 0,
+				  docs_added INT NOT NULL DEFAULT 0,
+				  docs_reembedded INT NOT NULL DEFAULT 0,
+				  docs_meta_updated INT NOT NULL DEFAULT 0,
+				  docs_deleted INT NOT NULL DEFAULT 0,
 				  error_msg VARCHAR(1000) DEFAULT NULL,
 				  active_key INT DEFAULT NULL,
 				  create_time TIMESTAMP(3) NOT NULL,
@@ -72,6 +78,7 @@ class SchemaInitJobMapperIntegrationTest {
 			.datasourceId(datasourceId)
 			.agentId(1L)
 			.triggerType("MANUAL")
+			.mode("INCREMENTAL")
 			.createTime(createTime)
 			.build();
 		mapper.insert(job);
@@ -97,6 +104,7 @@ class SchemaInitJobMapperIntegrationTest {
 	void finishedJobReleasesTheDatasource() {
 		SchemaInitJob first = insert(3, now);
 		assertThat(mapper.markRunning(first.getId(), now)).isEqualTo(1);
+		assertThat(mapper.updateResult(first.getId(), 3, 2, 1, 4)).isEqualTo(1);
 		assertThat(mapper.finish(first.getId(), "SUCCEEDED", null, now.plusMinutes(1))).isEqualTo(1);
 
 		assertThat(mapper.selectActive(3)).isNull();
@@ -105,6 +113,10 @@ class SchemaInitJobMapperIntegrationTest {
 
 		SchemaInitJob done = mapper.selectById(first.getId());
 		assertThat(done.getStatus()).isEqualTo("SUCCEEDED");
+		assertThat(done.getMode()).isEqualTo("INCREMENTAL");
+		assertThat(List.of(done.getDocsAdded(), done.getDocsReembedded(), done.getDocsMetaUpdated(),
+				done.getDocsDeleted()))
+			.containsExactly(3, 2, 1, 4);
 		assertThat(done.getActiveKey()).isNull();
 		assertThat(done.getFinishTime()).isEqualTo(now.plusMinutes(1));
 		// 已结束的任务不会再被改写

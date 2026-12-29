@@ -89,4 +89,17 @@ class MilvusVectorStoreExtension implements VectorStoreExtension {
 		}).toList();
 	}
 
+	/** Milvus 单次 query 的条数上限 */
+	static final int MAX_QUERY_LIMIT = 16_384;
+
+	@Override
+	public List<Document> findAllByFilter(VectorStore vectorStore, Filter.Expression filterExpression) {
+		List<Document> documents = findByFilter(vectorStore, filterExpression, MAX_QUERY_LIMIT);
+		if (documents.size() >= MAX_QUERY_LIMIT) {
+			throw new IllegalStateException("More than " + MAX_QUERY_LIMIT + " Milvus documents match "
+					+ filterExpression + "; paging is not supported");
+		}
+		return documents;
+	}
+
 }

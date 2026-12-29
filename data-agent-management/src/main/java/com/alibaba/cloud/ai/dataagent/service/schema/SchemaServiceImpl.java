@@ -139,8 +139,8 @@ public class SchemaServiceImpl implements SchemaService {
 	}
 
 	@Override
-	public void initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest, SchemaInitProgress progress)
-			throws Exception {
+	public List<Document> initialize(Integer datasourceId, SchemaInitRequest schemaInitRequest,
+			SchemaInitProgress progress) throws Exception {
 		log.info("Starting schema initialization for datasource: {}", datasourceId);
 		DbConfigBO config = schemaInitRequest.getDbConfig();
 		DbQueryParameter dqp = DbQueryParameter.from(config)
@@ -182,17 +182,26 @@ public class SchemaServiceImpl implements SchemaService {
 		List<Document> tableDocs = convertTablesToDocuments(datasourceId, tables);
 
 		// 表家族分组，写入文档 metadata
-		Map<String, String> families = TableFamilyClassifier.classify(tables);
-		putFamilyId(tableDocs, DocumentMetadataConstant.NAME, families);
-		putFamilyId(columnDocs, DocumentMetadataConstant.TABLE_NAME, families);
-		markRepresentativeColumns(columnDocs);
+		applyFamilies(tables, tableDocs, columnDocs);
 
 		// 存储文档
 		log.info("Storing {} columns and {} tables for datasource: {}", columnDocs.size(), tableDocs.size(),
 				datasourceId);
 		progress.writing(columnDocs.size() + tableDocs.size());
-		replaceSchemaDocuments(datasourceId, columnDocs, tableDocs, progress);
+		List<Document> written = replaceSchemaDocuments(datasourceId, columnDocs, tableDocs, progress);
 		log.info("Successfully stored all documents for datasource: {}", datasourceId);
+		return written;
+	}
+
+	/**
+	 * 表家族分组（按全部表计算），把 familyId 写进表、列文档，把 familyRepresentative 写进列文档。增量同步也用它算出期望的
+	 * metadata。
+	 */
+	public static void applyFamilies(List<TableInfoBO> tables, List<Document> tableDocs, List<Document> columnDocs) {
+		Map<String, String> families = TableFamilyClassifier.classify(tables);
+		putFamilyId(tableDocs, DocumentMetadataConstant.NAME, families);
+		putFamilyId(columnDocs, DocumentMetadataConstant.TABLE_NAME, families);
+		markRepresentativeColumns(columnDocs);
 	}
 
 	/**
@@ -294,7 +303,10 @@ public class SchemaServiceImpl implements SchemaService {
 
 	}
 
-	protected void replaceSchemaDocuments(Integer datasourceId, List<Document> columns, List<Document> tables,
+	/**
+	 * @return 实际写入的文档
+	 */
+	protected List<Document> replaceSchemaDocuments(Integer datasourceId, List<Document> columns, List<Document> tables,
 			SchemaInitProgress progress) {
 		List<Document> replacementDocuments = new ArrayList<>(columns.size() + tables.size());
 		replacementDocuments.addAll(columns);
@@ -302,11 +314,11 @@ public class SchemaServiceImpl implements SchemaService {
 		if (replacementDocuments.isEmpty()) {
 			throw new IllegalStateException("Refusing to replace existing schema vectors with an empty schema");
 		}
-		agentVectorStoreService.replaceDocumentsByMetadata(Map.of(Constant.DATASOURCE_ID, datasourceId.toString()),
-				replacementDocuments, progress::docsWritten);
+		return agentVectorStoreService.replaceDocumentsByMetadata(
+				Map.of(Constant.DATASOURCE_ID, datasourceId.toString()), replacementDocuments, progress::docsWritten);
 	}
 
-	protected Map<String, List<String>> buildForeignKeyMap(List<ForeignKeyInfoBO> foreignKeys) {
+	public static Map<String, List<String>> buildForeignKeyMap(List<ForeignKeyInfoBO> foreignKeys) {
 		Map<String, List<String>> map = new HashMap<>();
 		for (ForeignKeyInfoBO fk : foreignKeys) {
 			String key = fk.getTable() + "." + fk.getColumn() + "=" + fk.getReferencedTable() + "."

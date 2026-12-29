@@ -40,6 +40,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -58,6 +60,37 @@ class MysqlJdbcDdlTest {
 	@Test
 	void getDataSourceType_returnsMysql() {
 		assertEquals(BizDataSourceTypeEnum.MYSQL, mysqlJdbcDdl.getDataSourceType());
+	}
+
+	@Test
+	void showColumnsOfTables_groupsRowsByTableAndEscapesNames() throws SQLException {
+		String[][] resultArr = {
+				{ "table_name", "column_name", "column_comment", "data_type", "is_primary", "not_null" },
+				{ "orders", "id", "订单ID", "int", "true", "true" },
+				{ "orders", "amount", "金额", "decimal", "false", "false" },
+				{ "o'x", "c", "", "varchar", "false", "false" } };
+		when(connection.getCatalog()).thenReturn("shop");
+
+		try (MockedStatic<SqlExecutor> mockedStatic = mockStatic(SqlExecutor.class)) {
+			mockedStatic
+				.when(() -> SqlExecutor.executeSqlAndReturnArr(any(Connection.class), eq("INFORMATION_SCHEMA"),
+						anyString()))
+				.thenReturn(resultArr);
+
+			var result = mysqlJdbcDdl.showColumnsOfTables(connection, "shop", List.of("orders", "o'x", "empty"));
+
+			assertEquals(List.of("orders", "o'x", "empty"), List.copyOf(result.keySet()));
+			assertEquals(2, result.get("orders").size());
+			ColumnInfoBO id = result.get("orders").get(0);
+			assertEquals("id", id.getName());
+			assertEquals("订单ID", id.getDescription());
+			assertTrue(id.isPrimary());
+			assertTrue(id.isNotnull());
+			assertTrue(result.get("empty").isEmpty());
+			mockedStatic.verify(() -> SqlExecutor.executeSqlAndReturnArr(any(Connection.class),
+					eq("INFORMATION_SCHEMA"), argThat((String sql) -> sql.contains("table_schema='shop'")
+							&& sql.contains("IN ('orders', 'o''x', 'empty')"))));
+		}
 	}
 
 	@Test

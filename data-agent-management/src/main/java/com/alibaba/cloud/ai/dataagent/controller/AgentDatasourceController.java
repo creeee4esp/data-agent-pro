@@ -48,10 +48,19 @@ public class AgentDatasourceController {
 	private final SchemaInitJobService schemaInitJobService;
 
 	/**
-	 * 提交数据源初始化任务（schema init job spec 4.1），立即返回任务。数据源已有未结束的任务时返回那个任务。
+	 * 提交数据源同步任务（incremental sync spec 第 7 节），立即返回任务。数据源已有未结束的任务时返回那个任务。
+	 * @param mode INCREMENTAL 增量同步（默认）或 FULL 全量重建
 	 */
 	@PostMapping("/init")
-	public ApiResponse<SchemaInitJob> initSchema(@PathVariable Long agentId) {
+	public ApiResponse<SchemaInitJob> initSchema(@PathVariable Long agentId,
+			@RequestParam(defaultValue = "INCREMENTAL") String mode) {
+		SchemaInitJobStatus.Mode syncMode;
+		try {
+			syncMode = SchemaInitJobStatus.Mode.valueOf(mode.toUpperCase(java.util.Locale.ROOT));
+		}
+		catch (IllegalArgumentException e) {
+			throw new InvalidInputException("mode 只能是 INCREMENTAL 或 FULL");
+		}
 		AgentDatasource agentDatasource;
 		try {
 			agentDatasource = agentDatasourceService.getCurrentAgentDatasource(agentId);
@@ -69,8 +78,8 @@ public class AgentDatasourceController {
 		}
 		try {
 			SchemaInitJobService.Submission submission = schemaInitJobService.submit(agentId, datasourceId, tables,
-					SchemaInitJobStatus.Trigger.MANUAL);
-			return ApiResponse.success(submission.created() ? "已开始初始化" : "已有初始化任务在进行", submission.job());
+					SchemaInitJobStatus.Trigger.MANUAL, syncMode);
+			return ApiResponse.success(submission.created() ? "已开始同步" : "已有同步任务在进行", submission.job());
 		}
 		catch (RuntimeException e) {
 			log.error("Failed to submit schema init job for agent: {}", agentId, e);
@@ -136,18 +145,32 @@ public class AgentDatasourceController {
 		}
 	}
 
-	// 更新选择的数据表
+	/**
+	 * 更新选择的数据表。保存成功后对这个数据源提交一次增量同步（incremental sync spec R2），返回体的 data 是任务；选表为空时不同步，data
+	 * 为 null。提交同步失败不影响保存结果。
+	 */
 	@PostMapping("/tables")
-	public ApiResponse<?> updateDatasourceTables(@PathVariable Long agentId,
+	public ApiResponse<SchemaInitJob> updateDatasourceTables(@PathVariable Long agentId,
 			@RequestBody @Validated UpdateDatasourceTablesDTO dto) {
 		try {
 			dto.setTables(Optional.ofNullable(dto.getTables()).orElse(List.of()));
 			agentDatasourceService.updateDatasourceTables(agentId, dto.getDatasourceId(), dto.getTables());
-			return ApiResponse.success("更新成功");
 		}
 		catch (Exception e) {
 			log.error("Error: ", e);
 			throw new InternalServerException("更新失败：%s".formatted(e.getMessage()));
+		}
+		if (dto.getTables().isEmpty()) {
+			return ApiResponse.success("更新成功", null);
+		}
+		try {
+			SchemaInitJobService.Submission submission = schemaInitJobService.submit(agentId, dto.getDatasourceId(),
+					dto.getTables(), SchemaInitJobStatus.Trigger.TABLES_SAVED, SchemaInitJobStatus.Mode.INCREMENTAL);
+			return ApiResponse.success(submission.created() ? "更新成功，已开始同步" : "更新成功，当前同步结束后会再同步一次", submission.job());
+		}
+		catch (RuntimeException e) {
+			log.error("Failed to submit schema sync after saving tables for agent {}", agentId, e);
+			return ApiResponse.success("更新成功，但自动同步提交失败，请手动同步", null);
 		}
 	}
 

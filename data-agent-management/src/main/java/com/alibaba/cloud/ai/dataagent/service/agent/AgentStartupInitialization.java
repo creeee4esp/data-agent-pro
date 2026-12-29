@@ -270,7 +270,7 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 			log.info("Submitting schema init job for agent {} with datasource {} and {} tables", agentId, datasourceId,
 					tables.size());
 			SchemaInitJobService.Submission submission = schemaInitJobService.submit(agentId, datasourceId, tables,
-					SchemaInitJobStatus.Trigger.STARTUP);
+					SchemaInitJobStatus.Trigger.STARTUP, SchemaInitJobStatus.Mode.INCREMENTAL);
 			log.info("Schema init job {} for datasource {} ({})", submission.job().getId(), datasourceId,
 					submission.created() ? "submitted" : "already active");
 			return true;

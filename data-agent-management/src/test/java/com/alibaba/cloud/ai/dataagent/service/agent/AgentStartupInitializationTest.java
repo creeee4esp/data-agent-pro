@@ -199,7 +199,7 @@ class AgentStartupInitializationTest {
 
 		initialization.run(applicationArguments);
 
-		verify(schemaInitJobService, never()).submit(any(), any(), any(), any());
+		verify(schemaInitJobService, never()).submit(any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -211,13 +211,15 @@ class AgentStartupInitializationTest {
 		when(agentService.findByStatus("published")).thenReturn(List.of(agent));
 		when(agentDatasourceService.getCurrentAgentDatasource(1L)).thenReturn(datasource);
 		when(agentVectorStoreService.hasTableDocuments(3, List.of("orders"))).thenReturn(false);
-		when(schemaInitJobService.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP))
+		when(schemaInitJobService.submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP,
+				SchemaInitJobStatus.Mode.INCREMENTAL))
 			.thenReturn(new SchemaInitJobService.Submission(SchemaInitJob.builder().id(7L).build(), true));
 		when(modelConfigDataService.getActiveConfigByType(ModelType.EMBEDDING)).thenReturn(null);
 
 		initialization.run(applicationArguments);
 
-		verify(schemaInitJobService).submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP);
+		verify(schemaInitJobService).submit(1L, 3, List.of("orders"), SchemaInitJobStatus.Trigger.STARTUP,
+				SchemaInitJobStatus.Mode.INCREMENTAL);
 	}
 
 	@Test

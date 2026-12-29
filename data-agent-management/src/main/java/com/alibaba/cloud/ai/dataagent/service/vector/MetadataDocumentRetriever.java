@@ -64,6 +64,16 @@ public class MetadataDocumentRetriever {
 		return extensionFor(vectorStore).updateMetadata(vectorStore, filterExpression, changes);
 	}
 
+	/** 按条件查出全部文档（分页读取），不返回向量。 */
+	public List<Document> findAll(VectorStore vectorStore, Filter.Expression filterExpression) {
+		return extensionFor(vectorStore).findAllByFilter(vectorStore, filterExpression);
+	}
+
+	/** 按文档 ID 合并 metadata，返回更新的文档数。 */
+	public int mergeMetadataById(VectorStore vectorStore, Map<String, Map<String, Object>> changesById) {
+		return extensionFor(vectorStore).mergeMetadataById(vectorStore, changesById);
+	}
+
 	/**
 	 * 选出对应的实现
 	 * @param vectorStore

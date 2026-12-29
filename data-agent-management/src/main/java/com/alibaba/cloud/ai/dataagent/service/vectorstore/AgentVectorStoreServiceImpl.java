@@ -124,6 +124,42 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 		addInBatches(documents);
 	}
 
+	@Override
+	public void addDocuments(String ownerId, List<Document> documents, IntConsumer onWritten) {
+		Assert.notNull(ownerId, "Owner id cannot be null.");
+		if (documents.isEmpty()) {
+			return;
+		}
+		validateDocumentMetadata(ownerId, documents);
+		addInBatches(documents, onWritten);
+	}
+
+	@Override
+	public List<Document> getAllDocumentsByFilter(Filter.Expression filterExpression) {
+		Assert.notNull(filterExpression, "Filter expression cannot be null.");
+		return metadataDocumentRetriever.findAll(vectorStore, filterExpression);
+	}
+
+	@Override
+	public void deleteDocumentsByIds(List<String> ids) {
+		if (ids != null && !ids.isEmpty()) {
+			vectorStore.delete(ids);
+		}
+	}
+
+	@Override
+	public int mergeMetadataById(Map<String, Map<String, Object>> changesById) {
+		if (changesById == null || changesById.isEmpty()) {
+			return 0;
+		}
+		return metadataDocumentRetriever.mergeMetadataById(vectorStore, changesById);
+	}
+
+	@Override
+	public boolean storesTableText() {
+		return !(vectorStore instanceof StableElasticsearchVectorStore stable && stable.isMetadataOnlyTables());
+	}
+
 	/**
 	 * 分批写入向量库。Spring AI 的 ES 实现把一次 add 的全部文档放进一个 bulk 请求，每个文档带完整向量（1024 维约 10 KB）， large
 	 * 档 2.4 万个 schema 文档一次写入会超过 ES 默认的 100 MB 请求上限（413）。
@@ -401,7 +437,7 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 	}
 
 	@Override
-	public void replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents,
+	public List<Document> replaceDocumentsByMetadata(Map<String, Object> metadata, List<Document> documents,
 			IntConsumer onWritten) {
 		Assert.notEmpty(metadata, "Metadata cannot be empty.");
 		Assert.notEmpty(documents, "Replacement documents cannot be empty.");
@@ -432,6 +468,7 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 			if (!oldDocumentIds.isEmpty()) {
 				vectorStore.delete(oldDocumentIds);
 			}
+			return replacementDocuments;
 		}
 		catch (Exception replacementFailure) {
 			try {

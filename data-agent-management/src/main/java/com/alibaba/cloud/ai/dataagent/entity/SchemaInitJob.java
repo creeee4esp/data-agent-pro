@@ -42,6 +42,9 @@ public class SchemaInitJob {
 	/** {@link com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus.Trigger} */
 	private String triggerType;
 
+	/** {@link com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus.Mode} */
+	private String mode;
+
 	/** {@link com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus} */
 	private String status;
 
@@ -55,6 +58,18 @@ public class SchemaInitJob {
 	private Integer docTotal;
 
 	private Integer docDone;
+
+	/** 新增的文档数 */
+	private Integer docsAdded;
+
+	/** 文本变了、重新生成向量的文档数 */
+	private Integer docsReembedded;
+
+	/** 只改 metadata 的文档数 */
+	private Integer docsMetaUpdated;
+
+	/** 删除的文档数 */
+	private Integer docsDeleted;
 
 	private String errorMsg;
 

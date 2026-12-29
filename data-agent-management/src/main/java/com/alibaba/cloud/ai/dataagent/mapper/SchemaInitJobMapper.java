@@ -35,9 +35,9 @@ public interface SchemaInitJobMapper {
 
 	/** 插入一个 PENDING 任务。这个数据源已有未结束的任务时撞上 active_key 唯一索引，抛 DuplicateKeyException。 */
 	@Insert("""
-			INSERT INTO schema_init_job (datasource_id, agent_id, trigger_type, status, table_total, table_done,
+			INSERT INTO schema_init_job (datasource_id, agent_id, trigger_type, mode, status, table_total, table_done,
 			    doc_total, doc_done, active_key, create_time, heartbeat_time)
-			VALUES (#{datasourceId}, #{agentId}, #{triggerType}, 'PENDING', 0, 0, 0, 0, #{datasourceId},
+			VALUES (#{datasourceId}, #{agentId}, #{triggerType}, #{mode}, 'PENDING', 0, 0, 0, 0, #{datasourceId},
 			    #{createTime}, #{createTime})
 			""")
 	@Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
@@ -79,6 +79,15 @@ public interface SchemaInitJobMapper {
 			""")
 	int finish(@Param("id") Long id, @Param("status") String status, @Param("errorMsg") String errorMsg,
 			@Param("now") LocalDateTime now);
+
+	/** 写入同步结果的文档数。 */
+	@Update("""
+			UPDATE schema_init_job SET docs_added = #{added}, docs_reembedded = #{reembedded},
+			    docs_meta_updated = #{metaUpdated}, docs_deleted = #{deleted}
+			WHERE id = #{id}
+			""")
+	int updateResult(@Param("id") Long id, @Param("added") int added, @Param("reembedded") int reembedded,
+			@Param("metaUpdated") int metaUpdated, @Param("deleted") int deleted);
 
 	/** 把心跳早于 {@code before} 的未结束任务标记为失败。 */
 	@Update("""

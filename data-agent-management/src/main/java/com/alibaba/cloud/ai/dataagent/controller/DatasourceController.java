@@ -24,6 +24,8 @@ import com.alibaba.cloud.ai.dataagent.enums.BizDataSourceTypeEnum;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
 import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
+import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.SchemaGraphCache;
 import com.alibaba.cloud.ai.dataagent.vo.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.Arrays;
@@ -54,6 +56,10 @@ import org.springframework.web.server.ResponseStatusException;
 public class DatasourceController {
 
 	private final DatasourceService datasourceService;
+
+	private final SchemaSyncService schemaSyncService;
+
+	private final SchemaGraphCache schemaGraphCache;
 
 	/**
 	 * Get all data source list
@@ -153,7 +159,15 @@ public class DatasourceController {
 	public ApiResponse deleteDatasource(@PathVariable Integer id) {
 		try {
 			checkDatasourceExists(id);
+			// 先删向量（incremental sync spec 第 8 节）：失败只记日志，不阻止删除；快照和同步任务由外键级联删除
+			try {
+				schemaSyncService.deleteAll(id);
+			}
+			catch (RuntimeException e) {
+				log.warn("Failed to delete schema vectors of datasource {}: {}", id, e.getMessage());
+			}
 			datasourceService.deleteDatasource(id);
+			schemaGraphCache.invalidate(id);
 			return ApiResponse.success("数据源删除成功");
 		}
 		catch (ResponseStatusException e) {

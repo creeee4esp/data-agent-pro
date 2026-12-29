@@ -42,12 +42,17 @@ const BASE_URL_FUNC = (agentId: string) => `/api/agent/${agentId}/datasources`;
 
 class AgentDatasourceService {
 	/**
-	 * 提交数据源初始化任务，立即返回任务；已有未结束的任务时返回那个任务
+	 * 提交数据源同步任务，立即返回任务；已有未结束的任务时返回那个任务
 	 * @param agentId 智能体ID
+	 * @param mode INCREMENTAL 增量同步（默认），FULL 全量重建
 	 */
-	async initSchema(agentId: string): Promise<ApiResponse<SchemaInitJob>> {
+	async initSchema(
+		agentId: string,
+		mode: 'INCREMENTAL' | 'FULL' = 'INCREMENTAL',
+	): Promise<ApiResponse<SchemaInitJob>> {
 		return await $fetch<ApiResponse<SchemaInitJob>>(`${BASE_URL_FUNC(agentId)}/init`, {
 			method: 'POST',
+			query: { mode },
 		});
 	}
 
@@ -81,12 +86,15 @@ class AgentDatasourceService {
 	}
 
 	/**
-	 * 更新智能体数据源选中的表
+	 * 更新智能体数据源选中的表；保存后后端自动提交一次增量同步，data 是同步任务（选表为空时为空）
 	 * @param agentId 智能体ID
 	 * @param dto 更新参数
 	 */
-	async updateDatasourceTables(agentId: string, dto: UpdateDatasourceTablesDto): Promise<ApiResponse<null>> {
-		return await $fetch<ApiResponse<null>>(`${BASE_URL_FUNC(agentId)}/tables`, {
+	async updateDatasourceTables(
+		agentId: string,
+		dto: UpdateDatasourceTablesDto,
+	): Promise<ApiResponse<SchemaInitJob | null>> {
+		return await $fetch<ApiResponse<SchemaInitJob | null>>(`${BASE_URL_FUNC(agentId)}/tables`, {
 			method: 'POST',
 			body: dto,
 		});

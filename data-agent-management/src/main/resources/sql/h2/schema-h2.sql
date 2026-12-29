@@ -341,13 +341,18 @@ CREATE TABLE IF NOT EXISTS schema_init_job (
   id BIGINT NOT NULL AUTO_INCREMENT,
   datasource_id INT NOT NULL COMMENT '数据源ID',
   agent_id INT DEFAULT NULL COMMENT '发起任务的智能体ID',
-  trigger_type VARCHAR(16) NOT NULL COMMENT '触发方式：MANUAL / STARTUP',
+  trigger_type VARCHAR(16) NOT NULL COMMENT '触发方式：MANUAL / STARTUP / TABLES_SAVED',
+  mode VARCHAR(16) NOT NULL DEFAULT 'FULL' COMMENT 'INCREMENTAL 增量同步，FULL 全量重建',
   status VARCHAR(16) NOT NULL COMMENT 'PENDING / RUNNING / SUCCEEDED / FAILED',
   phase VARCHAR(16) DEFAULT NULL COMMENT '当前阶段：READING / WRITING',
   table_total INT NOT NULL DEFAULT 0 COMMENT '要读取的表数',
   table_done INT NOT NULL DEFAULT 0 COMMENT '已读取的表数',
   doc_total INT NOT NULL DEFAULT 0 COMMENT '要写入的文档数',
   doc_done INT NOT NULL DEFAULT 0 COMMENT '已写入的文档数',
+  docs_added INT NOT NULL DEFAULT 0 COMMENT '新增的文档数',
+  docs_reembedded INT NOT NULL DEFAULT 0 COMMENT '文本变了、重新生成向量的文档数',
+  docs_meta_updated INT NOT NULL DEFAULT 0 COMMENT '只改 metadata 的文档数',
+  docs_deleted INT NOT NULL DEFAULT 0 COMMENT '删除的文档数',
   error_msg VARCHAR(1000) DEFAULT NULL COMMENT '失败原因',
   active_key INT DEFAULT NULL COMMENT '任务未结束时等于 datasource_id，结束后置空',
   create_time TIMESTAMP(3) NOT NULL COMMENT '提交时间',
@@ -359,3 +364,20 @@ CREATE TABLE IF NOT EXISTS schema_init_job (
   INDEX idx_schema_init_job_datasource (datasource_id, id),
   FOREIGN KEY (datasource_id) REFERENCES datasource(id) ON DELETE CASCADE
 ) ENGINE = InnoDB COMMENT = '数据源初始化任务';
+
+-- 数据源向量文档的结构快照：每个表、列文档一行，增量同步按它比较
+CREATE TABLE IF NOT EXISTS schema_doc_snapshot (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  datasource_id INT NOT NULL COMMENT '数据源ID',
+  doc_type VARCHAR(16) NOT NULL COMMENT 'TABLE / COLUMN',
+  table_name VARCHAR(255) NOT NULL COMMENT '表名',
+  column_name VARCHAR(255) NOT NULL DEFAULT '' COMMENT '列名，表文档为空字符串',
+  doc_id VARCHAR(64) NOT NULL COMMENT '向量库里的文档ID',
+  text_hash CHAR(64) NOT NULL COMMENT '存储文本的 SHA-256',
+  meta_hash CHAR(64) NOT NULL COMMENT '结构 metadata 的 SHA-256',
+  embedding_model VARCHAR(512) NOT NULL COMMENT '生成向量的 Embedding 模型',
+  update_time TIMESTAMP(3) NOT NULL COMMENT '最后写入时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_schema_doc_snapshot (datasource_id, doc_type, table_name, column_name),
+  FOREIGN KEY (datasource_id) REFERENCES datasource(id) ON DELETE CASCADE
+) ENGINE = InnoDB COMMENT = '数据源向量文档的结构快照';

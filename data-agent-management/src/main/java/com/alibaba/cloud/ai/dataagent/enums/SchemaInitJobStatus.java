@@ -35,10 +35,22 @@ public enum SchemaInitJobStatus {
 	/** 触发方式 */
 	public enum Trigger {
 
-		/** 页面上点击初始化 */
+		/** 页面上点击同步或全量重建 */
 		MANUAL,
 		/** 启动时自动初始化已发布的智能体 */
-		STARTUP
+		STARTUP,
+		/** 保存选表后自动同步 */
+		TABLES_SAVED
+
+	}
+
+	/** 同步方式（incremental sync spec 4.2） */
+	public enum Mode {
+
+		/** 增量同步：只处理变化的文档 */
+		INCREMENTAL,
+		/** 全量重建：重新生成全部文档 */
+		FULL
 
 	}
 

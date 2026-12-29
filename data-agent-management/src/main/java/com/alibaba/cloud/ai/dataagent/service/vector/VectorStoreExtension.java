@@ -49,4 +49,20 @@ public interface VectorStoreExtension {
 				"Metadata update is not supported for " + vectorStore.getClass().getName());
 	}
 
+	/**
+	 * 按条件查出全部文档（分页读取，不受单次查询条数限制），不返回向量。用于从向量库生成结构快照。
+	 */
+	List<Document> findAllByFilter(VectorStore vectorStore, Filter.Expression filter);
+
+	/**
+	 * 按文档 ID 合并 metadata：每个文档只覆盖给定的键，不改文本和向量。和 {@link #updateMetadata} 一样要求
+	 * {@link #supportsMetadataUpdate()}。
+	 * @param changesById 文档 ID → 要覆盖的键值
+	 * @return 更新的文档数
+	 */
+	default int mergeMetadataById(VectorStore vectorStore, Map<String, Map<String, Object>> changesById) {
+		throw new UnsupportedOperationException(
+				"Metadata update is not supported for " + vectorStore.getClass().getName());
+	}
+
 }

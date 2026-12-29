@@ -40,8 +40,8 @@ class SchemaDocuments {
             var service = new SchemaServiceImpl(executor, accessors, new TableMetadataService(accessors, json),
                     null, null, new DataAgentProperties(), null) {
                 @Override
-                protected void replaceSchemaDocuments(Integer id, List<Document> columns, List<Document> tables,
-                        SchemaInitProgress progress) {
+                protected List<Document> replaceSchemaDocuments(Integer id, List<Document> columns,
+                        List<Document> tables, SchemaInitProgress progress) {
                     for (var group : List.of(tables, columns)) {
                         for (var doc : group) {
                             try {
@@ -52,6 +52,7 @@ class SchemaDocuments {
                             }
                         }
                     }
+                    return List.of();
                 }
             };
             if (!service.schema(input.get("datasourceId").asInt(), request)) {

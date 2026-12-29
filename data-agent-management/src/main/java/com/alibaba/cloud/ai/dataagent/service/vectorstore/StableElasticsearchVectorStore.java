@@ -92,6 +92,11 @@ public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 		this.embeddingModel = embeddingModel;
 	}
 
+	/** agentic 模式：表文档只存 metadata，不存文本和向量 */
+	public boolean isMetadataOnlyTables() {
+		return metadataOnlyTables;
+	}
+
 	/** 索引不存在时先按自己的 mapping 建索引（float hnsw），之后父类检查到索引已存在就不再建。 */
 	@Override
 	public void afterPropertiesSet() {
@@ -122,7 +127,8 @@ public class StableElasticsearchVectorStore extends ElasticsearchVectorStore {
 			if (DocumentMetadataConstant.TABLE.equals(doc.getMetadata().get(DocumentMetadataConstant.VECTOR_TYPE))) {
 				// 使用 index 整体替换，确保同 ID 的旧 embedding 不会保留。空文本供 Spring AI 反序列化。
 				Map<String, Object> source = Map.of("id", doc.getId(), "metadata", doc.getMetadata(), "content", "");
-				tables.operations(op -> op.index(i -> i.index(options.getIndexName()).id(doc.getId()).document(source)));
+				tables
+					.operations(op -> op.index(i -> i.index(options.getIndexName()).id(doc.getId()).document(source)));
 			}
 			else {
 				vectors.add(doc);

@@ -45,13 +45,24 @@
 				</v-btn>
 				<v-btn
 					v-if="agentId"
+					variant="outlined"
+					prepend-icon="mdi-database-refresh"
+					class="text-none bg-white"
+					style="border-color: #e2e8f0"
+					:disabled="initJobActive || initSubmitting"
+					@click="confirmFullRebuild"
+				>
+					全量重建
+				</v-btn>
+				<v-btn
+					v-if="agentId"
 					color="primary"
-					prepend-icon="mdi-upload"
+					prepend-icon="mdi-sync"
 					class="text-none px-6"
 					elevation="0"
 					:loading="initSubmitting"
 					:disabled="initJobActive"
-					@click="handleInitDatasource"
+					@click="handleInitDatasource('INCREMENTAL')"
 				>
 					{{ initButtonText }}
 				</v-btn>
@@ -67,7 +78,7 @@
 			<div class="d-flex align-center ga-3">
 				<v-icon :color="initJobColor">{{ initJobIcon }}</v-icon>
 				<div class="flex-grow-1" style="min-width: 0">
-					<div class="text-body-2 font-weight-medium">数据源初始化</div>
+					<div class="text-body-2 font-weight-medium">数据源向量同步</div>
 					<div
 						class="text-body-2 text-medium-emphasis text-truncate"
 						:title="initJobText"
@@ -345,9 +356,9 @@ const initJobIcon = computed(() => {
 	return 'mdi-progress-clock';
 });
 const initButtonText = computed(() => {
-	if (initJobActive.value) return '初始化中...';
-	if (initJob.value?.status === 'FAILED') return '重新初始化';
-	return '初始化当前智能体数据源';
+	if (initJobActive.value) return '同步中...';
+	if (initJob.value?.status === 'FAILED') return '重新同步';
+	return '同步';
 });
 
 const agentId = computed(() => {
@@ -646,7 +657,12 @@ async function updateTables(item: Datasource) {
 		});
 		if (res.success) {
 			const count = selectedTables.value[item.id]?.length ?? 0;
-			$tip(agentId.value ? `已保存 ${count} 个表，重新初始化后生效` : `已保存 ${count} 个表`);
+			if (res.data) {
+				applyInitJob(res.data);
+				$tip(`已保存 ${count} 个表，正在同步`);
+			} else {
+				$tip(res.message && res.message !== '更新成功' ? res.message : `已保存 ${count} 个表`);
+			}
 		} else {
 			$tip(res.message || '更新失败', { color: 'error', icon: 'mdi-alert-circle' });
 		}
@@ -698,9 +714,20 @@ function errorMessage(error: unknown, fallback: string): string {
 	return error instanceof Error && error.message ? error.message : fallback;
 }
 
-async function handleInitDatasource() {
+function confirmFullRebuild() {
+	showConfirm({
+		title: '全量重建',
+		message:
+			'会重新生成这个数据源的全部向量，表多时需要较长时间，确定吗？只有更换了 Embedding 模型、或怀疑向量数据有问题时才需要全量重建。',
+		confirmText: '全量重建',
+		icon: 'mdi-database-refresh',
+		onConfirm: () => handleInitDatasource('FULL'),
+	});
+}
+
+async function handleInitDatasource(mode: 'INCREMENTAL' | 'FULL') {
 	if (!agentId.value) {
-		$tip('缺少智能体ID，无法初始化数据源', {
+		$tip('缺少智能体ID，无法同步数据源', {
 			color: 'error',
 			icon: 'mdi-alert-circle',
 		});

@@ -19,12 +19,13 @@ import com.alibaba.cloud.ai.dataagent.bo.DbConfigBO;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
 import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
 import com.alibaba.cloud.ai.dataagent.entity.Datasource;
+import com.alibaba.cloud.ai.dataagent.enums.SchemaInitJobStatus;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceTablesMapper;
 import com.alibaba.cloud.ai.dataagent.service.datasource.AgentDatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitProgress;
-import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
+import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
 import java.util.List;
 import java.util.Optional;
 import lombok.AllArgsConstructor;
@@ -40,15 +41,15 @@ public class AgentDatasourceServiceImpl implements AgentDatasourceService {
 
 	private final DatasourceService datasourceService;
 
-	private final SchemaService schemaService;
+	private final SchemaSyncService schemaSyncService;
 
 	private final AgentDatasourceMapper agentDatasourceMapper;
 
 	private final AgentDatasourceTablesMapper tablesMapper;
 
 	@Override
-	public void initializeSchema(Long agentId, Integer datasourceId, List<String> tables, SchemaInitProgress progress)
-			throws Exception {
+	public SchemaSyncService.SyncResult initializeSchema(Long agentId, Integer datasourceId, List<String> tables,
+			SchemaInitJobStatus.Mode mode, SchemaInitProgress progress) throws Exception {
 		Assert.notNull(agentId, "Agent ID cannot be null");
 		Assert.notNull(datasourceId, "Datasource ID cannot be null");
 		Assert.notEmpty(tables, "Tables cannot be empty");
@@ -71,10 +72,11 @@ public class AgentDatasourceServiceImpl implements AgentDatasourceService {
 		List<String> tablesToInitialize = sharedTables.isEmpty() ? tables : sharedTables;
 		schemaInitRequest.setTables(tablesToInitialize);
 
-		log.info("Created SchemaInitRequest for agent: {}, datasource: {}, tableCount: {}", agentId, datasourceId,
-				tablesToInitialize.size());
+		log.info("Created SchemaInitRequest for agent: {}, datasource: {}, tableCount: {}, mode: {}", agentId,
+				datasourceId, tablesToInitialize.size(), mode);
 
-		schemaService.initialize(datasourceId, schemaInitRequest, progress);
+		return mode == SchemaInitJobStatus.Mode.FULL ? schemaSyncService.full(datasourceId, schemaInitRequest, progress)
+				: schemaSyncService.incremental(datasourceId, schemaInitRequest, progress);
 	}
 
 	@Override

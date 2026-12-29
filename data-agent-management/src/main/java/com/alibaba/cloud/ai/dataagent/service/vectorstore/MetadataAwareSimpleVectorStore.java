@@ -97,6 +97,26 @@ public final class MetadataAwareSimpleVectorStore extends SimpleVectorStore {
 		return updated;
 	}
 
+	/**
+	 * 按文档 ID 合并 metadata：只覆盖给定的键，文本和向量不变。不存在的 ID 跳过。
+	 * @return 更新的文档数
+	 */
+	public int mergeMetadataById(Map<String, Map<String, Object>> changesById) {
+		int updated = 0;
+		for (Map.Entry<String, Map<String, Object>> entry : changesById.entrySet()) {
+			SimpleVectorStoreContent content = store.get(entry.getKey());
+			if (content == null) {
+				continue;
+			}
+			Map<String, Object> merged = new HashMap<>(content.getMetadata());
+			merged.putAll(entry.getValue());
+			store.put(content.getId(),
+					new SimpleVectorStoreContent(content.getId(), content.getText(), merged, content.getEmbedding()));
+			updated++;
+		}
+		return updated;
+	}
+
 	public int deleteByMetadata(Map<String, Object> metadata) {
 		List<String> ids = this.store.entrySet()
 			.stream()

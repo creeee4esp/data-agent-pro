@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -205,6 +206,51 @@ public class PostgreJdbcDdl extends AbstractJdbcDdl {
 		}
 
 		return columnInfoList;
+	}
+
+	@Override
+	public Map<String, List<ColumnInfoBO>> showColumnsOfTables(Connection connection, String schema,
+			List<String> tables) {
+		// 和 showColumns 相同的列和转换，多查一列表名；每批 COLUMN_QUERY_BATCH_SIZE 张表
+		String sql = "SELECT c.relname AS table_name, a.attname AS column_name, "
+				+ "col_description(a.attrelid, a.attnum) AS column_description, "
+				+ "pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type, "
+				+ "CASE WHEN a.attnum = ANY (ind.indkey) THEN true ELSE false END AS is_primary, "
+				+ "a.attnotnull AS not_null \n" + "FROM pg_catalog.pg_attribute a \n"
+				+ "LEFT JOIN pg_catalog.pg_index ind ON ind.indrelid = a.attrelid AND ind.indisprimary \n"
+				+ "LEFT JOIN pg_catalog.pg_class c ON a.attrelid = c.oid \n"
+				+ "LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \n"
+				+ "WHERE c.relname IN (%s) AND a.attnum > 0 AND NOT a.attisdropped AND n.nspname = %s \n"
+				+ "ORDER BY c.relname, a.attnum;";
+		Map<String, List<ColumnInfoBO>> result = emptyColumnMap(tables);
+		try {
+			for (int from = 0; from < tables.size(); from += COLUMN_QUERY_BATCH_SIZE) {
+				String names = tables.subList(from, Math.min(tables.size(), from + COLUMN_QUERY_BATCH_SIZE))
+					.stream()
+					.map(table -> quoteLiteral(table, false))
+					.collect(Collectors.joining(", "));
+				String[][] resultArr = SqlExecutor.executeSqlAndReturnArr(connection, null,
+						String.format(sql, names, quoteLiteral(schema, false)));
+				for (int i = 1; i < resultArr.length; i++) {
+					String[] row = resultArr[i];
+					List<ColumnInfoBO> columns = row.length == 0 ? null : result.get(row[0]);
+					if (columns == null) {
+						continue;
+					}
+					columns.add(ColumnInfoBO.builder()
+						.name(row[1])
+						.description(row[2])
+						.type(wrapType(row[3]))
+						.primary(BooleanUtils.toBoolean(row[4]))
+						.notnull(BooleanUtils.toBoolean(row[5]))
+						.build());
+				}
+			}
+		}
+		catch (SQLException e) {
+			throw new RuntimeException(e);
+		}
+		return result;
 	}
 
 	@Override

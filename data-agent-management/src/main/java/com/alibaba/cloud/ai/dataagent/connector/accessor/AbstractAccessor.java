@@ -32,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.sql.Connection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * @author yuluo
@@ -62,6 +63,8 @@ public abstract class AbstractAccessor implements Accessor {
 					return (T) ddlExecutor.fetchTables(connection, param.getSchema(), param.getTables());
 				case "showColumns":
 					return (T) ddlExecutor.showColumns(connection, param.getSchema(), param.getTable());
+				case "showColumnsOfTables":
+					return (T) ddlExecutor.showColumnsOfTables(connection, param.getSchema(), param.getTables());
 				case "showForeignKeys":
 					return (T) ddlExecutor.showForeignKeys(connection, param.getSchema(), param.getTables());
 				case "sampleColumn":
@@ -100,6 +103,12 @@ public abstract class AbstractAccessor implements Accessor {
 
 	public List<ColumnInfoBO> showColumns(DbConfigBO dbConfig, DbQueryParameter param) throws Exception {
 		return accessDb(dbConfig, "showColumns", param);
+	}
+
+	@Override
+	public Map<String, List<ColumnInfoBO>> showColumnsOfTables(DbConfigBO dbConfig, DbQueryParameter param)
+			throws Exception {
+		return accessDb(dbConfig, "showColumnsOfTables", param);
 	}
 
 	public List<ForeignKeyInfoBO> showForeignKeys(DbConfigBO dbConfig, DbQueryParameter param) throws Exception {
