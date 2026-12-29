@@ -166,6 +166,8 @@ python gen.py --config config/s2-large.yaml --steps validate
 
 ### 召回评测
 
+默认使用 `legacy`。如需启用 `-Dbenchmark.linker=agentic`，请同时指定 `-Dbenchmark.chat.model`。只测热启动时用 `-Dbenchmark.linker=agentic-warm`，无需对话模型。
+
 ```bash
 ./mvnw -B -pl data-agent-management test -Dtest=SchemaRecallBenchmarkIT \
   -Dbenchmark.vector-store=elasticsearch \
@@ -177,14 +179,34 @@ python gen.py --config config/s2-large.yaml --steps validate
 
 ### 端到端执行评测
 
+端到端评测的所有召回模式都需要对话模型。请将环境变量 `BENCHMARK_CHAT_MODEL` 设为服务提供的模型名。对话服务默认为 `http://localhost:11434`，可用 `-Dbenchmark.chat.base-url` 修改，密钥从环境变量 `BENCHMARK_CHAT_API_KEY` 读取。
+
+以下命令在仓库根目录运行，示例使用 S2 中档库。如果只生成了上面的大档库，请改用 `-Dbenchmark.schema=enterprise_dw_l` 并调整评测名。
+
 ```bash
 ./mvnw -B -pl data-agent-management test -Dtest=EndToEndBenchmarkIT \
   -Dbenchmark.schema=enterprise_dw_m \
   -Dbenchmark.questions=../tools/dataset-gen/questions/s2.jsonl \
   -Dbenchmark.linker=agentic \
+  -Dbenchmark.chat.model="${BENCHMARK_CHAT_MODEL:?请先设置 BENCHMARK_CHAT_MODEL}" \
   -Dbenchmark.label=e2e-medium \
   -Djacoco.skip=true
 ```
+
+#### 区分题集提示和知识检索
+
+题集中的 `evidence` 可能直接说明业务口径。要衡量知识检索的贡献，固定题集、模型和召回模式，分别跑下表后两组，并为每组设置不同的 `-Dbenchmark.label`。
+
+| 端到端评测输入 | `-Dbenchmark.question-evidence` | `-Dbenchmark.evidence-recall` |
+| :--- | :--- | :--- |
+| 仅题集提示（默认） | `true` | `false` |
+| 题集提示和知识检索 | `true` | `true` |
+| 均不提供 | `false` | `false` |
+| 仅知识检索 | `false` | `true` |
+
+关闭题集提示后，Schema 召回、精选表、SQL 生成及报错修复都不会收到题集自带的 `evidence`，原题与判分依据保持不变。单独运行召回评测时也可关闭题集提示。知识检索仅在端到端评测的 Schema 召回后执行，输入为原问题，结果供后续步骤使用。
+
+端到端 `report.json` 的 `run` 记录两个开关。每题的 `hasQuestionEvidence` 表示原题是否带提示，`evidenceSource` 在证据准备完成后记录实际来源（`none`、`question`、`retrieved` 或 `both`）。`summary.byQuestionEvidence` 和 `summary.md` 按原题有无提示分组统计，便于在相同题目上比较 EX。
 
 ### 知识检索评测（含精排）
 
