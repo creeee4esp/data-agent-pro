@@ -10,11 +10,13 @@
 | 配置 | 数据库 | 表数 | 列数 | 生成耗时* | 用途 |
 |---|---|---|---|---|---|
 | `config/m0.yaml` | `enterprise_dw` | 44 | 349 | 约 4 s | 最小链路，S1 基线 |
-| `config/s2-small.yaml` | `enterprise_dw_s` | 116 | 766 | 约 15 s | S2 小档 |
+| `config/s2-small.yaml` | `enterprise_dw_s` | 120 | 785 | 约 15 s | S2 小档 |
 | `config/s2-medium.yaml` | `enterprise_dw_m` | 558 | 3,101 | 约 30 s | S2 中档 |
 | `config/s2-large.yaml` | `enterprise_dw_l` | 3,298 | 20,806 | 约 100 s | S2 大档（企业规模） |
 
 \* 本机实测（笔记本，本地 MySQL）。三个 S2 档位通过 `extends: s2-base.yaml` 共享完全相同的核心表、核心数据、退化规则和题集，只有派生层广度和噪声表数量不同（控制变量）。
+
+小档为 S2 备选 SQL 补齐了按访客统计的访问日表、按品牌和会员等级统计的订单月表、按用户统计的支付月表。使用旧版 116 表小档时，需要重新生成数据后再校验。默认配置会重建数据库，请先确认目标库可重建。
 
 题集：`questions/m0.jsonl`（10 道）、`questions/s2.jsonl`（72 道，含 m0 的 10 道，由 `questions/build_s2.py` 生成）。 另有 `questions/s3.jsonl`（50 题，`questions/build_s3.py` 生成，独立于 s2，已有评测数字仍以 s2 为准）。
 
