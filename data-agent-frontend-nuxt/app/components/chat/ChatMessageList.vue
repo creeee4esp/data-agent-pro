@@ -16,204 +16,206 @@
 
 <template>
 	<div ref="listRef" class="message-list custom-scrollbar">
-		<!-- Welcome state when no session -->
-		<ChatWelcome v-if="!store.currentSession" />
-
-		<!-- Messages -->
-		<template v-else>
-			<div class="messages-inner">
-				<template v-for="message in filteredMessages" :key="message.id">
-					<div class="message-wrapper">
-						<!-- ── User message ─────────────────────────────────── -->
-						<div v-if="message.role === 'user'" class="row user-row">
-							<v-card class="user-card" elevation="1">
-								<span
-									v-html="escapeHtml(message.content).replace(/\n/g, '<br>')"
-								/>
-							</v-card>
-							<v-avatar
-								color="grey-darken-2"
-								size="34"
-								rounded="lg"
-								class="avatar"
-							>
-								<v-icon size="18" color="white">mdi-account</v-icon>
-							</v-avatar>
-						</div>
-
-						<!-- ── AI messages ──────────────────────────────────── -->
-						<div v-else class="row ai-row">
-							<v-avatar
-								color="blue-darken-3"
-								size="34"
-								rounded="lg"
-								class="avatar"
-							>
-								<v-icon size="18" color="white">mdi-robot</v-icon>
-							</v-avatar>
-
-							<!-- HTML node message -->
-							<v-card
-								v-if="message.messageType === 'html'"
-								class="ai-card"
-								elevation="1"
-							>
-								<div class="md-body" v-html="sanitizeHtml(message.content)" />
-							</v-card>
-
-							<!-- Result Set -->
-							<v-card
-								v-else-if="message.messageType === 'result-set'"
-								class="ai-card"
-								elevation="1"
-							>
-								<ChatResultSet
-									:data="safeParseJson(message.content)"
-									:page-size="store.requestOptions.pageSize"
-								/>
-							</v-card>
-
-							<!-- Markdown Report -->
-							<v-card
-								v-else-if="message.messageType === 'markdown-report'"
-								class="ai-card report-card"
-								elevation="1"
-							>
-								<ChatMarkdownReport :content="message.content" />
-							</v-card>
-
-							<!-- Timeline -->
-							<v-card
-								v-else-if="message.messageType === 'timeline'"
-								class="ai-card timeline-card"
-								elevation="1"
-							>
-								<ChatWorkflowTimeline
-									:node-blocks="safeParseBlocks(message.content)"
-									:completed="true"
-								/>
-							</v-card>
-
-							<!-- Warning (user stopped) -->
-							<div
-								v-else-if="message.messageType === 'warning'"
-								class="status-banner status-banner--warning"
-							>
-								<v-icon size="16" class="mr-2">mdi-alert</v-icon>
-								{{ message.content }}
-							</div>
-
-							<!-- Error -->
-							<div
-								v-else-if="message.messageType === 'error'"
-								class="status-banner status-banner--error"
-							>
-								<v-icon size="16" class="mr-2">mdi-alert-circle</v-icon>
-								{{ message.content }}
-							</div>
-
-							<!-- Plain AI text (render as markdown) -->
-							<v-card v-else class="ai-card" elevation="1">
-								<div class="md-body" v-html="renderMarkdown(message.content)" />
-							</v-card>
-						</div>
-					</div>
-
-					<!-- ── Report card below completed timeline ────────── -->
-					<div
-						v-if="
-							message.messageType === 'timeline' &&
-							extractReportContent(message.content)
-						"
-						class="message-wrapper"
-					>
-						<div class="row ai-row">
-							<v-avatar
-								color="blue-darken-3"
-								size="34"
-								rounded="lg"
-								class="avatar"
-								style="visibility: hidden"
+		<div class="messages-inner">
+			<template v-for="message in filteredMessages" :key="message.id">
+				<div class="message-wrapper">
+					<!-- ── User message ─────────────────────────────────── -->
+					<div v-if="message.role === 'user'" class="row user-row">
+						<v-card class="user-card" elevation="1">
+							<span
+								v-html="escapeHtml(message.content).replace(/\n/g, '<br>')"
 							/>
-							<v-card class="ai-card report-card" elevation="1">
-								<ChatMarkdownReport
-									:content="extractReportContent(message.content)!"
-								/>
-							</v-card>
-						</div>
+						</v-card>
+						<v-avatar
+							color="grey-darken-2"
+							size="34"
+							rounded="lg"
+							class="avatar"
+						>
+							<v-icon size="18" color="white">mdi-account</v-icon>
+						</v-avatar>
 					</div>
-				</template>
 
-				<!-- ── Rating for the latest completed turn ─────────── -->
-				<ChatRatingBar />
+					<!-- ── AI messages ──────────────────────────────────── -->
+					<div v-else class="row ai-row">
+						<v-avatar
+							color="blue-darken-3"
+							size="34"
+							rounded="lg"
+							class="avatar"
+						>
+							<v-icon size="18" color="white">mdi-robot</v-icon>
+						</v-avatar>
 
-				<!-- ── Follow-up reused an earlier turn: offer a full re-analysis ── -->
-				<div v-if="!store.isStreaming && !store.paused && forceNewTarget" class="force-new-row">
-					<v-btn
-						size="small"
-						variant="tonal"
-						color="primary"
-						prepend-icon="mdi-refresh"
-						@click="store.sendMessage(forceNewTarget, { forceNew: true })"
-					>
-						完整重新分析
-					</v-btn>
-					<span class="force-new-hint">这一轮沿用了之前轮次的选表；结果不对时可以不沿用，重新完整分析</span>
-				</div>
+						<!-- HTML node message -->
+						<v-card
+							v-if="message.messageType === 'html'"
+							class="ai-card"
+							elevation="1"
+						>
+							<div class="md-body" v-html="sanitizeHtml(message.content)" />
+						</v-card>
 
-				<!-- ── Streaming: rewind notice ───────────────────────── -->
-				<div v-if="store.isStreaming && store.resumeNotice" class="resume-notice">
-					<v-icon size="14" class="mr-1">mdi-undo-variant</v-icon>{{ store.resumeNotice }}
-				</div>
+						<!-- Result Set -->
+						<v-card
+							v-else-if="message.messageType === 'result-set'"
+							class="ai-card"
+							elevation="1"
+						>
+							<ChatResultSet
+								:data="safeParseJson(message.content)"
+								:page-size="store.requestOptions.pageSize"
+							/>
+						</v-card>
 
-				<!-- ── Streaming: Workflow Timeline ──────────────────── -->
-				<div
-					v-if="(store.isStreaming || store.paused) && store.nodeBlocks.length > 0"
-					class="row ai-row"
-				>
-					<v-avatar color="blue-darken-3" size="34" rounded="lg" class="avatar">
-						<v-icon size="18" color="white">mdi-robot</v-icon>
-					</v-avatar>
-					<v-card class="ai-card timeline-card" elevation="1">
-						<ChatWorkflowTimeline :node-blocks="store.nodeBlocks" />
-					</v-card>
-				</div>
+						<!-- Markdown Report -->
+						<v-card
+							v-else-if="message.messageType === 'markdown-report'"
+							class="ai-card report-card"
+							elevation="1"
+						>
+							<ChatMarkdownReport :content="message.content" />
+						</v-card>
 
-				<!-- ── Streaming: Report card below timeline ─────────── -->
-				<div
-					v-if="store.isReportStreaming && store.streamingReportContent"
-					class="row ai-row"
-				>
-					<v-avatar
-						color="blue-darken-3"
-						size="34"
-						rounded="lg"
-						class="avatar"
-						style="visibility: hidden"
-					/>
-					<v-card class="ai-card report-card" elevation="1">
-						<ChatStreamingReport :content="store.streamingReportContent" />
-					</v-card>
-				</div>
+						<!-- Timeline -->
+						<v-card
+							v-else-if="message.messageType === 'timeline'"
+							class="ai-card timeline-card"
+							elevation="1"
+						>
+							<ChatWorkflowTimeline
+								:node-blocks="safeParseBlocks(message.content)"
+								:completed="true"
+							/>
+						</v-card>
 
-				<!-- ── Streaming spinner (before first node arrives) ── -->
-				<div
-					v-else-if="store.isStreaming && store.nodeBlocks.length === 0"
-					class="row ai-row"
-				>
-					<v-avatar color="blue-darken-3" size="34" rounded="lg" class="avatar">
-						<v-icon size="18" color="white">mdi-robot</v-icon>
-					</v-avatar>
-					<v-card class="ai-card" elevation="1">
-						<div class="thinking-dots">
-							<span class="dot" />
-							<span class="dot dot--2" />
-							<span class="dot dot--3" />
+						<!-- Warning (user stopped) -->
+						<div
+							v-else-if="message.messageType === 'warning'"
+							class="status-banner status-banner--warning"
+						>
+							<v-icon size="16" class="mr-2">mdi-alert</v-icon>
+							{{ message.content }}
 						</div>
-					</v-card>
+
+						<!-- Error -->
+						<div
+							v-else-if="message.messageType === 'error'"
+							class="status-banner status-banner--error"
+						>
+							<v-icon size="16" class="mr-2">mdi-alert-circle</v-icon>
+							{{ message.content }}
+						</div>
+
+						<!-- Plain AI text (render as markdown) -->
+						<v-card v-else class="ai-card" elevation="1">
+							<div class="md-body" v-html="renderMarkdown(message.content)" />
+						</v-card>
+					</div>
 				</div>
+
+				<!-- ── Report card below completed timeline ────────── -->
+				<div
+					v-if="
+						message.messageType === 'timeline' &&
+						extractReportContent(message.content)
+					"
+					class="message-wrapper"
+				>
+					<div class="row ai-row">
+						<v-avatar
+							color="blue-darken-3"
+							size="34"
+							rounded="lg"
+							class="avatar"
+							style="visibility: hidden"
+						/>
+						<v-card class="ai-card report-card" elevation="1">
+							<ChatMarkdownReport
+								:content="extractReportContent(message.content)!"
+							/>
+						</v-card>
+					</div>
+				</div>
+			</template>
+
+			<!-- ── Rating for the latest completed turn ─────────── -->
+			<ChatRatingBar />
+
+			<!-- ── Follow-up reused an earlier turn: offer a full re-analysis ── -->
+			<div
+				v-if="!store.isStreaming && !store.paused && forceNewTarget"
+				class="force-new-row"
+			>
+				<v-btn
+					size="small"
+					variant="tonal"
+					color="primary"
+					prepend-icon="mdi-refresh"
+					@click="store.sendMessage(forceNewTarget, { forceNew: true })"
+				>
+					完整重新分析
+				</v-btn>
+				<span class="force-new-hint"
+					>这一轮沿用了之前轮次的选表；结果不对时可以不沿用，重新完整分析</span
+				>
 			</div>
-		</template>
+
+			<!-- ── Streaming: rewind notice ───────────────────────── -->
+			<div v-if="store.isStreaming && store.resumeNotice" class="resume-notice">
+				<v-icon size="14" class="mr-1">mdi-undo-variant</v-icon
+				>{{ store.resumeNotice }}
+			</div>
+
+			<!-- ── Streaming: Workflow Timeline ──────────────────── -->
+			<div
+				v-if="
+					(store.isStreaming || store.paused) && store.nodeBlocks.length > 0
+				"
+				class="row ai-row"
+			>
+				<v-avatar color="blue-darken-3" size="34" rounded="lg" class="avatar">
+					<v-icon size="18" color="white">mdi-robot</v-icon>
+				</v-avatar>
+				<v-card class="ai-card timeline-card" elevation="1">
+					<ChatWorkflowTimeline :node-blocks="store.nodeBlocks" />
+				</v-card>
+			</div>
+
+			<!-- ── Streaming: Report card below timeline ─────────── -->
+			<div
+				v-if="store.isReportStreaming && store.streamingReportContent"
+				class="row ai-row"
+			>
+				<v-avatar
+					color="blue-darken-3"
+					size="34"
+					rounded="lg"
+					class="avatar"
+					style="visibility: hidden"
+				/>
+				<v-card class="ai-card report-card" elevation="1">
+					<ChatStreamingReport :content="store.streamingReportContent" />
+				</v-card>
+			</div>
+
+			<!-- ── Streaming spinner (before first node arrives) ── -->
+			<div
+				v-else-if="store.isStreaming && store.nodeBlocks.length === 0"
+				class="row ai-row"
+			>
+				<v-avatar color="blue-darken-3" size="34" rounded="lg" class="avatar">
+					<v-icon size="18" color="white">mdi-robot</v-icon>
+				</v-avatar>
+				<v-card class="ai-card" elevation="1">
+					<div class="thinking-dots">
+						<span class="dot" />
+						<span class="dot dot--2" />
+						<span class="dot dot--3" />
+					</div>
+				</v-card>
+			</div>
+		</div>
 	</div>
 </template>
 
@@ -227,7 +229,7 @@ import { extractReportContent } from '~/utils/reportTimeline';
 import { forceNewQuestion } from '~/utils/followUp';
 import type { ResultData } from '~/services/resultSet/index';
 import type { ChatMessage } from '~/services/chat/index';
-import ChatWelcome from './ChatWelcome.vue';
+
 import ChatResultSet from './ChatResultSet.vue';
 import ChatMarkdownReport from './ChatMarkdownReport.vue';
 import ChatWorkflowTimeline from './ChatWorkflowTimeline.vue';
@@ -361,7 +363,9 @@ watch(
 }
 
 .messages-inner {
-	padding: 24px 32px;
+	padding: 26px clamp(14px, 4vw, 50px);
+	max-width: 1160px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
 	gap: 20px;
@@ -391,7 +395,7 @@ watch(
 
 /* ── User card ───────────────────────────────────────────────────────────────── */
 .user-card {
-	background: #3b82f6 !important;
+	background: #465de9 !important;
 	color: white !important;
 	padding: 10px 16px;
 	border-radius: 16px 16px 4px 16px !important;
@@ -407,7 +411,7 @@ watch(
 	border-radius: 4px 16px 16px 16px !important;
 	font-size: 14px;
 	line-height: 1.7;
-	max-width: 75%;
+	max-width: min(92%, 840px);
 	word-break: break-word;
 	color: #1e293b;
 	background: #fff !important;
@@ -655,7 +659,7 @@ watch(
 	font-size: 13.5px;
 	font-weight: 500;
 	line-height: 1.5;
-	max-width: 75%;
+	max-width: min(92%, 840px);
 }
 .status-banner--warning {
 	background: #fffbeb;

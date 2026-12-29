@@ -74,11 +74,11 @@
 				/>
 				<v-spacer />
 				<v-chip
-					color="blue-lighten-5"
-					variant="flat"
+					color="primary"
+					variant="tonal"
 					class="font-weight-medium"
 				>
-					总数 {{ total }}
+					第 {{ queryParams.pageNum }} / {{ totalPages }} 页 · 共 {{ total }} 条
 				</v-chip>
 			</div>
 
@@ -132,6 +132,7 @@
 			<v-data-table
 				:headers="headers"
 				:items="knowledgeList"
+				:items-per-page="-1"
 				item-value="id"
 				hover
 				:loading="loading"
@@ -267,10 +268,15 @@
 			</v-data-table>
 
 			<div
-				class="d-flex align-center justify-end ga-4 px-4 py-4"
+				class="d-flex flex-wrap align-center justify-end ga-3 px-4 py-3"
 				style="border-top: 1px solid #e2e8f0"
 			>
+				<span class="text-body-2 text-medium-emphasis mr-auto" aria-live="polite">
+					第 {{ rangeStart }}–{{ rangeEnd }} 条，共 {{ total }} 条
+				</span>
 				<v-select
+					label="每页条数"
+					:disabled="loading"
 					:model-value="queryParams.pageSize"
 					:items="[10, 20, 50, 100]"
 					variant="outlined"
@@ -282,8 +288,11 @@
 				<v-pagination
 					:model-value="queryParams.pageNum"
 					:length="totalPages"
+					:total-visible="5"
+					:disabled="loading"
 					density="comfortable"
-					color="blue-darken-2"
+					color="primary"
+					variant="text"
 					@update:model-value="handleCurrentChange"
 				/>
 			</div>
@@ -539,6 +548,12 @@ const totalPages = computed(() => {
 	const pageSize = queryParams.pageSize || 10;
 	return Math.max(1, Math.ceil(total.value / pageSize));
 });
+const rangeStart = computed(() =>
+	total.value ? ((queryParams.pageNum ?? 1) - 1) * (queryParams.pageSize ?? 10) + 1 : 0,
+);
+const rangeEnd = computed(() =>
+	Math.min(total.value, rangeStart.value + (queryParams.pageSize ?? 10) - 1),
+);
 
 // ——— useCrudPage ———
 const {

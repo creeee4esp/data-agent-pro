@@ -36,7 +36,8 @@
 					刷新
 				</v-btn>
 				<v-btn
-					color="black"
+					color="primary"
+					variant="flat"
 					prepend-icon="mdi-plus"
 					class="text-none px-6"
 					elevation="0"

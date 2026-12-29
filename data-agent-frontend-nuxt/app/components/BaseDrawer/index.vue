@@ -16,7 +16,14 @@
 
 <template>
 	<div class="base-drawer" :style="cssVars">
+		<button
+			v-if="modelValue"
+			class="scrim"
+			aria-label="关闭导航"
+			@click="toggle"
+		/>
 		<aside
+			:inert="!modelValue"
 			class="base-drawer__left"
 			:class="{ 'base-drawer__left--closed': !modelValue }"
 		>
@@ -78,6 +85,7 @@ const cssVars = computed(() => ({
 	display: flex;
 	width: 100%;
 	height: 100vh;
+	height: 100dvh;
 	overflow: hidden;
 	background-color: #f8fafc;
 }
@@ -85,13 +93,13 @@ const cssVars = computed(() => ({
 .base-drawer__left {
 	width: var(--drawer-width);
 	height: 100%;
-	background-color: #1e293b;
-	color: #e2e8f0;
+	background-color: #f7f9fd;
+	color: #253556;
 	transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	overflow: hidden;
 	display: flex;
 	flex-direction: column;
-	border-right: 1px solid rgba(255, 255, 255, 0.05);
+	border-right: 1px solid #e6eaf3;
 	flex-shrink: 0;
 	white-space: nowrap;
 }
@@ -109,12 +117,12 @@ const cssVars = computed(() => ({
 }
 
 .base-drawer__header {
-	height: 56px;
-	border-bottom: 1px solid #e2e8f0;
+	height: 64px;
+	border-bottom: 1px solid #e6eaf3;
 	background-color: #ffffff;
 	display: flex;
 	align-items: center;
-	padding: 0 16px;
+	padding: 0 clamp(12px, 2vw, 30px);
 	flex-shrink: 0;
 }
 
@@ -124,7 +132,17 @@ const cssVars = computed(() => ({
 	position: relative;
 }
 
-@media (max-width: 768px) {
+.scrim {
+	display: none;
+}
+@media (max-width: 900px) {
+	.scrim {
+		display: block;
+		position: absolute;
+		inset: 0;
+		z-index: 99;
+		background: #18254855;
+	}
 	.base-drawer__left {
 		position: absolute;
 		inset: 0 auto 0 0;

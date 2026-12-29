@@ -106,7 +106,7 @@ export const useChatStore = defineStore('chat', () => {
 	const isReportStreaming = ref(false);
 
 	// ── Chat sidebar collapse state ─────────────────────────────────────────────
-	const chatSidebarCollapsed = ref(false);
+	const chatSidebarCollapsed = ref(true);
 
 	// ── Agent info (set by layout) ──────────────────────────────────────────────
 	const currentAgentId = ref<number | undefined>(undefined);

@@ -21,7 +21,7 @@
 			<div>
 				<h1 class="text-h4 font-weight-bold mb-1 text-slate-900">智能体管理</h1>
 				<p class="text-body-2 text-medium-emphasis">
-					创建和管理您的AI智能体,让数据分析更智能
+					管理智能体的基本信息、标签和发布状态
 				</p>
 			</div>
 			<div class="d-flex ga-3">
@@ -36,7 +36,8 @@
 					刷新
 				</v-btn>
 				<v-btn
-					color="black"
+					color="primary"
+					variant="flat"
 					prepend-icon="mdi-plus"
 					class="text-none px-6"
 					elevation="0"

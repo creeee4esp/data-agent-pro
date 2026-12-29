@@ -17,283 +17,95 @@
 <template>
 	<v-app id="app">
 		<v-main>
-			<BaseDrawer v-model="drawer" :drawer-width="280">
+			<BaseDrawer v-model="drawer" :drawer-width="242">
 				<template #drawer>
-					<div class="d-flex flex-column h-100">
-						<div class="pa-4 border-b border-white-5">
-							<div class="d-flex align-center mb-3">
-								<v-avatar color="primary" size="36" class="mr-3 rounded-lg">
-									<v-icon icon="mdi-robot" color="white" size="22" />
-								</v-avatar>
-								<div>
-									<div class="text-subtitle-2 font-weight-bold text-white">
-										Spring AI Alibaba
-									</div>
-									<div
-										class="text-caption text-blue-lighten-3 font-weight-bold brand-subtitle"
-									>
-										DATA AGENT
-									</div>
-								</div>
-							</div>
-
-							<div class="agent-switcher-box">
-								<p
-									class="text-caption text-blue-lighten-3 mb-2 font-weight-bold"
-								>
-									当前选择智能体
-								</p>
-								<v-select
-									v-model="selectedAgentId"
-									:items="agentOptions"
-									item-title="title"
-									item-value="value"
-									variant="outlined"
-									density="compact"
-									hide-details
-									placeholder="请选择智能体"
-									class="agent-switcher"
-									menu-icon="mdi-chevron-down"
-									theme="dark"
-									:menu-props="{
-										contentClass: 'agent-switcher-menu',
-										offset: [0, 8],
-									}"
-									:list-props="{ bgColor: '#1e293b', theme: 'dark' }"
-									item-color="blue-lighten-2"
-									@update:model-value="handleAgentSwitch"
-								>
-									<template #selection="{ item }">
-										<div
-											class="agent-option agent-option--selection d-flex align-center w-100"
-										>
-											<v-avatar size="24" class="mr-2 border border-white-10">
-												<v-img
-													v-if="item.raw.avatar"
-													:src="item.raw.avatar"
-													cover
-												/>
-												<v-icon
-													v-else
-													icon="mdi-robot"
-													size="14"
-													color="blue-lighten-3"
-												/>
-											</v-avatar>
-											<div class="agent-option__text">
-												<div
-													class="agent-option__title agent-option__title--active"
-												>
-													{{ item.raw.title }}
-												</div>
-												<div class="agent-option__subtitle">
-													{{ item.raw.subtitle }}
-												</div>
-											</div>
-										</div>
-									</template>
-									<template #item="{ props, item }">
-										<v-list-item
-											v-bind="props"
-											:title="undefined"
-											:subtitle="undefined"
-											class="agent-option"
-											:class="{
-												'agent-option--active':
-													item.raw.value === selectedAgentId,
-											}"
-										>
-											<template #prepend>
-												<v-avatar size="28" class="mr-2 border border-white-10">
-													<v-img
-														v-if="item.raw.avatar"
-														:src="item.raw.avatar"
-														cover
-													/>
-													<v-icon
-														v-else
-														icon="mdi-robot"
-														size="15"
-														color="blue-lighten-3"
-													/>
-												</v-avatar>
-											</template>
-											<v-list-item-title class="agent-option__title">{{
-												item.raw.title
-											}}</v-list-item-title>
-											<v-list-item-subtitle class="agent-option__subtitle">
-												<span class="agent-tags-text">{{
-													item.raw.subtitle
-												}}</span>
-											</v-list-item-subtitle>
-											<template #append>
-												<v-icon
-													v-if="item.raw.value === selectedAgentId"
-													icon="mdi-check"
-													color="blue-lighten-2"
-													size="16"
-												/>
-											</template>
-										</v-list-item>
-									</template>
-								</v-select>
-							</div>
+					<div class="sage-nav">
+						<div class="brand-row">
+							<NuxtLink
+								class="brand"
+								:to="{ path: '/chat', query: { agentId: selectedAgentId } }"
+								@click="mobile && (drawer = false)"
+								><img src="/datasage.svg" width="36" alt="" />DataSage</NuxtLink
+							>
+							<button
+								v-if="mobile"
+								aria-label="关闭菜单"
+								@click="drawer = false"
+							>
+								<v-icon>mdi-close</v-icon>
+							</button>
 						</div>
-
-						<v-list
-							v-model:opened="openedGroups"
+						<v-select
+							class="agent-select"
+							aria-label="当前智能体"
+							v-model="selectedAgentId"
+							:items="agentOptions"
+							item-title="title"
+							item-value="value"
+							variant="outlined"
 							density="compact"
-							nav
-							class="flex-grow-1 pa-2 px-4 custom-scrollbar bg-transparent"
-							theme="dark"
+							hide-details
+							placeholder="选择智能体"
+							menu-icon="mdi-chevron-down"
+							@update:model-value="handleAgentSwitch"
 						>
-							<v-list-item
-								prepend-icon="mdi-chat-processing-outline"
-								title="数据问答"
-								:active="isActive('/chat')"
-								class="rounded-lg mb-1 navigation-item"
-								color="primary"
-								@click="navigateToPath('/chat')"
-							/>
-							<!-- <v-list-item
-								prepend-icon="mdi-chart-box-outline"
-								:active="isActive('/dashboard')"
-								class="rounded-lg mb-1 navigation-item"
-								color="primary"
-								title="数据看板"
-								@click="navigateToPath('/dashboard')"
-							/> -->
-							<v-list-item
-								prepend-icon="mdi-auto-fix"
-								:active="isActive('/prompt-config')"
-								class="rounded-lg mb-1 navigation-item"
-								color="primary"
-								title="提示词配置"
-								@click="navigateToPath('/prompt-config')"
-							/>
-
-							<v-list-group value="knowledge">
-								<template #activator="{ props }">
-									<v-list-item
-										v-bind="props"
-										title="知识库管理"
-										class="text-overline text-slate-500 mt-4"
-									/>
-								</template>
-								<v-list-item
-									prepend-icon="mdi-book-open-variant"
-									title="业务知识配置"
-									:active="isActive('/knowledge/business')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/knowledge/business')"
-								/>
-								<v-list-item
-									prepend-icon="mdi-brain"
-									title="智能体知识库"
-									:active="isActive('/knowledge/agents')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/knowledge/agents')"
-								/>
-								<v-list-item
-									prepend-icon="mdi-vector-intersection"
-									title="语义模型配置"
-									:active="isActive('/knowledge/semantic-models')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/knowledge/semantic-models')"
-								/>
-							</v-list-group>
-
-							<v-list-group value="system">
-								<template #activator="{ props }">
-									<v-list-item
-										v-bind="props"
-										title="通用设置"
-										class="text-overline text-slate-500 mt-2"
-									/>
-								</template>
-								<v-list-item
-									prepend-icon="mdi-robot-outline"
-									title="智能体管理"
-									:active="isActive('/system/agents')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/system/agents')"
-								/>
-								<v-list-item
-									prepend-icon="mdi-database-refresh-outline"
-									title="数据连接"
-									:active="isActive('/system/data-sources')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/system/data-sources')"
-								/>
-								<v-list-item
-									prepend-icon="mdi-cpu-64-bit"
-									title="模型配置"
-									:active="isActive('/system/model-config')"
-									density="compact"
-									class="rounded-lg mb-1 navigation-sub-item"
-									color="primary"
-									@click="navigateToPath('/system/model-config')"
-								/>
-							</v-list-group>
-
-							<div class="mt-6 pt-4 border-t border-white/5">
-								<v-list-item
-									color="primary"
-									density="compact"
-									:active="isActive('/agent/new')"
-									variant="flat"
-									class="rounded-xl mx-2 shadow-lg bg-blue-grey-darken-4 new-agent-item"
-									@click="navigateToPath('/agent/new')"
+							<template #prepend-inner
+								><span class="mini-agent"
+									><v-icon size="18">mdi-robot-outline</v-icon></span
+								></template
+							>
+							<template #item="{ props, item }"
+								><v-list-item
+									v-bind="props"
+									:subtitle="item.raw.subtitle || undefined"
+							/></template>
+						</v-select>
+						<nav aria-label="主导航">
+							<section v-for="group in navGroups" :key="group.title">
+								<h2>{{ group.title }}</h2>
+								<button
+									v-for="[path, label, icon] in group.links"
+									:key="path"
+									class="nav-row"
+									:aria-current="route.path === path ? 'page' : undefined"
+									@click="navigateToPath(path)"
 								>
-									<div class="d-flex align-center justify-center gap-2 w-100">
-										<v-icon icon="mdi-plus-box-outline" size="16" rounded />
-										<span class="font-weight-bold text-caption mx-1"
-											>新建智能体</span
-										>
-									</div>
-								</v-list-item>
-							</div>
-						</v-list>
-
-						<!-- <div class="pa-2 border-t border-white/5">
-							<v-list-item class="rounded-lg navigation-item logout-item" color="red-lighten-2" @click="logout">
-								<template #prepend>
-									<v-avatar size="24" color="grey-darken-3"><v-icon icon="mdi-account" size="14" color="white" /></v-avatar>
-								</template>
-								<v-list-item-title class="text-caption font-weight-bold ms-2">root</v-list-item-title>
-								<template #append><v-icon icon="mdi-logout" size="24" color="red" /></template>
-							</v-list-item>
-						</div> -->
+									<v-icon size="20">{{ icon }}</v-icon
+									>{{ label }}
+								</button>
+							</section>
+						</nav>
+						<div class="nav-bottom">
+							<button class="new-agent" @click="navigateToPath('/agent/new')">
+								<v-icon size="18">mdi-plus</v-icon>新建智能体
+							</button>
+						</div>
 					</div>
 				</template>
-
-				<template #header="{ toggle, isOpen }">
-					<v-btn icon variant="text" size="small" class="mr-2" @click="toggle">
-						<v-icon :icon="isOpen ? 'mdi-menu-open' : 'mdi-menu'" />
-					</v-btn>
-					<div class="text-subtitle-1 font-weight-medium text-grey-darken-3">
-						{{ currentRouteTitle }}
-					</div>
+				<template #header="{ toggle }">
+					<button aria-label="切换导航" class="bar-icon" @click="toggle">
+						<v-icon size="21">mdi-page-layout-sidebar-left</v-icon>
+					</button>
+					<span class="split"></span
+					><strong class="page-name">{{ currentRouteTitle }}</strong>
 					<v-spacer />
-					<v-chip
-						size="small"
-						variant="outlined"
-						color="primary"
-						class="font-weight-bold"
-						>Alibaba Edition</v-chip
-					>
+					<template v-if="route.path === '/chat'">
+						<button
+							class="bar-action"
+							aria-label="历史会话"
+							@click="chat.chatSidebarCollapsed = false"
+						>
+							<v-icon size="18">mdi-history</v-icon><span>历史会话</span>
+						</button>
+						<button
+							class="bar-action new-chat"
+							:disabled="!chat.currentAgentId || creating"
+							@click="newSession"
+						>
+							<v-icon size="18">mdi-plus</v-icon>新会话
+						</button>
+					</template>
 				</template>
-
 				<slot />
 			</BaseDrawer>
 		</v-main>
@@ -313,24 +125,57 @@
 <script setup lang="ts">
 import BaseDrawer from '../components/BaseDrawer/index.vue';
 import agentService from '~/services/agent/index';
-import modelConfigService from '~/services/modelConfig/index';
-import { useDisplay } from 'vuetify';
+import { useChatStore } from '~/stores/chat';
 
 const { dialogState, handleGlobalConfirm } = useConfirm();
 const drawer = ref(true);
-const { mobile } = useDisplay();
+const chat = useChatStore();
+const mobile = ref(false);
 const router = useRouter();
 const route = useRoute();
-// 默认都展开
-const openedGroups = ref(['knowledge', 'system']);
-
-watch(
-	mobile,
-	(isMobile) => {
-		if (isMobile) drawer.value = false;
+const navGroups = [
+	{
+		title: '工作空间',
+		links: [
+			['/chat', '数据问答', 'mdi-message-processing-outline'],
+			['/prompt-config', '提示词配置', 'mdi-text-box-edit-outline'],
+		],
 	},
-	{ immediate: true },
-);
+	{
+		title: '知识库',
+		links: [
+			['/knowledge/business', '业务知识', 'mdi-book-open-outline'],
+			['/knowledge/agents', '智能体知识库', 'mdi-folder-multiple-outline'],
+			['/knowledge/semantic-models', '语义模型', 'mdi-graph-outline'],
+		],
+	},
+	{
+		title: '管理',
+		links: [
+			['/system/agents', '智能体管理', 'mdi-robot-outline'],
+			['/system/data-sources', '数据连接', 'mdi-database-outline'],
+			['/system/model-config', '模型配置', 'mdi-cube-outline'],
+		],
+	},
+];
+const compact = window.matchMedia('(max-width: 900px)');
+function resize() {
+	mobile.value = compact.matches;
+	drawer.value = !mobile.value;
+}
+resize();
+onMounted(() => compact.addEventListener('change', resize));
+onUnmounted(() => compact.removeEventListener('change', resize));
+const creating = ref(false);
+async function newSession() {
+	if (!chat.currentAgentId || creating.value) return;
+	creating.value = true;
+	try {
+		await chat.createNewSession(chat.currentAgentId);
+	} finally {
+		creating.value = false;
+	}
+}
 
 type DrawerAgentOption = {
 	id: number;
@@ -344,7 +189,6 @@ type DrawerAgentOption = {
 
 const agents = ref<DrawerAgentOption[]>([]);
 const selectedAgentId = ref<number | undefined>(undefined);
-const globalChatModelName = ref('');
 
 const routeTitleMap: Record<string, string> = {
 	'/chat': '数据问答',
@@ -356,6 +200,8 @@ const routeTitleMap: Record<string, string> = {
 	'/system/data-sources': '数据连接',
 	'/system/model-config': '模型配置',
 	'/system/settings': '通用设置',
+	'/system/agents': '智能体管理',
+	'/agent': '智能体列表',
 	'/agent/new': '新建智能体',
 };
 
@@ -365,7 +211,7 @@ const currentRouteTitle = computed(() => {
 	if (route.path.startsWith('/agent/') && route.path !== '/agent/new') {
 		return '智能体详情';
 	}
-	return routeTitleMap[route.path] || 'Data Agent';
+	return routeTitleMap[route.path] || 'DataSage';
 });
 
 function parseRouteAgentId() {
@@ -414,6 +260,7 @@ function applyAgentToCurrentRoute(agentId: number, replace = false) {
 }
 
 function navigateToPath(path: string) {
+	if (mobile.value) drawer.value = false;
 	if (path === '/agent/new') {
 		if (route.path !== path) router.push({ path });
 		return;
@@ -439,24 +286,12 @@ function navigateToPath(path: string) {
 function handleAgentSwitch(value: number | string | undefined) {
 	const id = Number(value);
 	if (!Number.isFinite(id) || id <= 0) return;
+	if (mobile.value) drawer.value = false;
 	selectedAgentId.value = id;
 	applyAgentToCurrentRoute(id);
 }
 
-const isActive = (path: string) => route.path === path;
-
-async function loadGlobalModelName() {
-	try {
-		const configs = await modelConfigService.list();
-		const activeChat = configs.find(
-			(item) => item.modelType === 'CHAT' && item.isActive,
-		);
-		globalChatModelName.value = activeChat?.modelName || '';
-	} catch (e) {
-		console.error('Failed to load global model name', e);
-	}
-}
-
+useHead({ title: () => currentRouteTitle.value + ' · DataSage' });
 async function loadAgents() {
 	const list = await agentService.list();
 	agents.value = list
@@ -483,7 +318,6 @@ function syncSelectedFromRoute() {
 }
 
 onMounted(async () => {
-	await loadGlobalModelName();
 	await loadAgents();
 	syncSelectedFromRoute();
 	const firstAgent = agents.value[0];
@@ -502,131 +336,172 @@ watch(
 </script>
 
 <style scoped>
-.border-white-5 {
-	border-color: rgba(255, 255, 255, 0.05) !important;
+.sage-nav {
+	height: 100%;
+	width: 242px;
+	display: flex;
+	flex-direction: column;
+	padding: 0 16px;
+	overflow: auto;
 }
-
-.brand-subtitle {
-	font-size: 10px;
-	letter-spacing: 1px;
+.brand-row,
+.brand,
+.nav-row,
+.new-agent,
+.bar-action,
+.bar-icon,
+.mini-agent {
+	display: flex;
+	align-items: center;
 }
-
-.agent-switcher :deep(.v-field) {
-	background: rgba(30, 41, 59, 0.8);
-	border-radius: 10px;
+.brand-row {
+	min-height: 82px;
+	justify-content: space-between;
+	padding: 0 6px;
 }
-
-.agent-switcher :deep(.v-field__input),
-.agent-switcher :deep(.v-field-label),
-.agent-switcher :deep(.v-icon) {
-	color: #dbeafe;
+.brand {
+	gap: 10px;
+	text-decoration: none;
+	color: #121d3c;
+	font:
+		700 24px/1 Arial,
+		sans-serif;
+	letter-spacing: -1.1px;
 }
-
-:deep(.agent-switcher-menu) {
-	background: #1e293b !important;
-	border: 1px solid rgba(59, 130, 246, 0.3) !important;
-	border-radius: 12px !important;
+.agent-select {
+	flex: none;
+	background: white;
+	border-radius: 12px;
+	margin: 0 2px 7px;
+	box-shadow: 0 2px 4px #24336f05;
+}
+.agent-select :deep(.v-field) {
+	border-radius: 11px;
+	min-height: 48px;
+	font-size: 13px;
+	font-weight: 550;
+	--v-field-padding-start: 10px;
+}
+.agent-select :deep(.v-field__input) {
+	padding-inline: 4px 0;
+}
+.agent-select :deep(.v-field__append-inner) {
+	padding-inline-start: 0;
+}
+.agent-select :deep(.v-field__outline) {
+	color: #b0bbd3;
+	--v-field-border-opacity: 0.44;
+}
+.agent-select :deep(.v-select__selection-text) {
+	white-space: nowrap;
+	text-overflow: ellipsis;
 	overflow: hidden;
 }
-
-:deep(.agent-switcher-menu .v-list) {
-	background: transparent !important;
-	padding: 4px !important;
+.mini-agent {
+	border-radius: 8px;
+	color: #5263e9;
+	background: #edf0ff;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-right: 0;
 }
-
-:deep(.agent-switcher-menu .v-list-item) {
-	border-radius: 8px !important;
-	margin-bottom: 2px !important;
-	min-height: 44px !important;
-}
-
-:deep(.agent-switcher-menu .v-list-item:hover) {
-	background: rgba(59, 130, 246, 0.12) !important;
-}
-
-.agent-option__text {
-	min-width: 0;
+nav {
 	flex: 1;
 }
-
-.agent-option__title {
-	font-size: 13px;
-	line-height: 1.2;
+nav section {
+	margin: 24px 0;
+}
+nav h2 {
+	font-size: 12px;
+	font-weight: 500;
+	color: #8490a6;
+	margin: 0 13px 8px;
+	letter-spacing: 0.6px;
+}
+.nav-row,
+.new-agent {
+	font-size: 14px;
+	color: #465371;
+	width: 100%;
+	height: 42px;
+	padding: 0 13px;
+	border-radius: 10px;
+	gap: 13px;
+	margin: 3px 0;
+	transition: background 0.15s;
+}
+.nav-row .v-icon {
+	color: #697995;
+}
+.nav-row:hover,
+.bar-icon:hover,
+.bar-action:hover {
+	background: #edf1fa;
+}
+.nav-row[aria-current],
+.nav-row[aria-current] .v-icon {
+	color: #3e54e8;
+	background: #e7ecff;
 	font-weight: 600;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	max-width: 170px;
 }
-
-.agent-option__title--active {
-	color: #60a5fa;
+.nav-bottom {
+	padding: 14px 0 17px;
+	border-top: 1px solid #e5e9f2;
 }
-
-.agent-option__subtitle {
-	font-size: 10px;
-	line-height: 1.2;
-	color: #94a3b8;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	max-width: 170px;
-	margin-top: 2px;
+.new-agent {
+	justify-content: center;
+	border: 1px solid #dae1ef;
+	background: white;
+	gap: 6px;
 }
-
-.agent-tags-text {
-	background: rgba(59, 130, 246, 0.15);
-	color: #93c5fd;
-	padding: 1px 6px;
-	border-radius: 4px;
-	font-size: 9px;
-	border: 1px solid rgba(59, 130, 246, 0.2);
+.new-agent:hover {
+	color: #425bf5;
+	border-color: #a7b7fa;
 }
-
-.agent-option--selection .agent-option__title {
-	max-width: 145px;
+.bar-icon,
+.bar-action {
+	height: 35px;
+	padding: 0 10px;
+	gap: 6px;
+	border-radius: 9px;
+	font-size: 13px;
+	color: #51607b;
 }
-
-.agent-option--selection .agent-option__subtitle {
-	max-width: 145px;
+.bar-icon {
+	padding: 0 7px;
 }
-
-.navigation-item {
-	--v-list-item-padding-start: 16px;
-	--v-list-item-min-height: 36px;
+.split {
+	height: 17px;
+	border-left: 1px solid #e0e5ee;
+	margin: 0 16px 0 10px;
 }
-
-.navigation-sub-item {
-	--v-list-item-padding-start: 28px;
-	--v-list-item-min-height: 36px;
+.page-name {
+	font-size: 15px;
+	color: #23314b;
+	font-weight: 600;
 }
-
-.custom-scrollbar::-webkit-scrollbar {
-	width: 4px;
+.new-chat {
+	background: #445cf5;
+	color: white;
+	margin-left: 10px;
+	padding: 0 14px;
 }
-
-.custom-scrollbar::-webkit-scrollbar-track {
-	background: transparent;
+.new-chat:hover {
+	background: #3549d9;
 }
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.1);
-	border-radius: 4px;
+button:disabled {
+	opacity: 0.5;
 }
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-	background: rgba(255, 255, 255, 0.2);
-}
-
-:deep(.v-list-group__items .v-list-item) {
-	padding-inline-start: 16px !important;
-}
-
-:deep(.flex-grow-1.v-list .v-list-item) {
-	min-height: 36px !important;
-}
-
-:deep(.v-list-item__spacer) {
-	width: 12px !important;
+@media (max-width: 600px) {
+	.bar-action span {
+		display: none;
+	}
+	.new-chat {
+		margin-left: 2px;
+	}
+	.split {
+		margin: 0 9px;
+	}
 }
 </style>

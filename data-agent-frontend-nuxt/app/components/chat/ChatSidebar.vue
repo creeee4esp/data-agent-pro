@@ -15,133 +15,124 @@
  */
 
 <template>
-	<div
-		class="sidebar-wrapper"
-		:class="{ collapsed: store.chatSidebarCollapsed }"
+	<v-dialog
+		:model-value="!store.chatSidebarCollapsed"
+		@update:model-value="store.chatSidebarCollapsed = !$event"
+		max-width="460"
+		scrollable
 	>
-		<!-- Expanded panel -->
-		<div class="chat-sidebar">
-			<!-- Header -->
-			<div class="sidebar-header">
-				<span class="sidebar-title">历史会话</span>
-				<v-btn
-					icon
-					variant="text"
-					density="compact"
-					size="small"
-					class="toggle-btn"
-					title="折叠侧边栏"
-					@click="store.chatSidebarCollapsed = true"
-				>
-					<v-icon size="18">mdi-chevron-left</v-icon>
-				</v-btn>
-			</div>
-
-			<!-- Session List -->
-			<div class="session-list custom-scrollbar">
-				<div class="session-group-label">最近任务</div>
-
-				<div
-					v-for="session in store.sessions"
-					:key="session.id"
-					class="session-item"
-					:class="{ active: store.currentSession?.id === session.id }"
-					@click="handleSelectSession(session)"
-				>
-					<template v-if="session.editing">
-						<input
-							v-model="session.editingTitle"
-							class="session-rename-input"
-							@click.stop
-							@blur="handleSaveTitle(session)"
-							@keyup.enter="handleSaveTitle(session)"
-							@keyup.esc="cancelEdit(session)"
-						/>
-					</template>
-					<template v-else>
-						<div class="session-item-info" @dblclick.stop="startEdit(session)">
-							<span class="session-item-title">{{
-								session.title || '新会话'
-							}}</span>
-							<span class="session-item-time">{{
-								formatTime(session.createTime || session.updateTime) || '—'
-							}}</span>
-						</div>
-						<div class="session-item-actions">
-							<v-btn
-								icon
-								variant="text"
-								density="compact"
-								size="x-small"
-								class="action-btn--edit"
-								title="重命名"
-								@click.stop="startEdit(session)"
-							>
-								<v-icon size="14">mdi-pencil-outline</v-icon>
-							</v-btn>
-							<v-btn
-								icon
-								variant="text"
-								density="compact"
-								size="x-small"
-								class="action-btn--star"
-								title="收藏"
-								@click.stop="handlePin(session)"
-							>
-								<v-icon size="14" :color="session.isPinned ? '#f59e0b' : ''">
-									{{ session.isPinned ? 'mdi-star' : 'mdi-star-outline' }}
-								</v-icon>
-							</v-btn>
-							<v-btn
-								icon
-								variant="text"
-								density="compact"
-								size="x-small"
-								class="action-btn--danger"
-								title="删除"
-								@click.stop="handleDelete(session)"
-							>
-								<v-icon size="14">mdi-delete-outline</v-icon>
-							</v-btn>
-						</div>
-					</template>
+		<v-card rounded="xl">
+			<div class="chat-sidebar">
+				<!-- Header -->
+				<div class="sidebar-header">
+					<span class="sidebar-title">历史会话</span>
+					<v-btn
+						icon
+						variant="text"
+						density="compact"
+						size="small"
+						class="toggle-btn"
+						title="关闭历史会话"
+						@click="store.chatSidebarCollapsed = true"
+					>
+						<v-icon size="18">mdi-close</v-icon>
+					</v-btn>
 				</div>
 
-				<div v-if="store.sessions.length === 0" class="empty-sessions">
-					暂无历史会话
+				<!-- Session List -->
+				<div class="session-list custom-scrollbar">
+					<div class="session-group-label">最近会话</div>
+
+					<div
+						v-for="session in store.sessions"
+						:key="session.id"
+						class="session-item"
+						:class="{ active: store.currentSession?.id === session.id }"
+						@click="handleSelectSession(session)"
+					>
+						<template v-if="session.editing">
+							<input
+								v-model="session.editingTitle"
+								class="session-rename-input"
+								@click.stop
+								@blur="handleSaveTitle(session)"
+								@keyup.enter="handleSaveTitle(session)"
+								@keyup.esc="cancelEdit(session)"
+							/>
+						</template>
+						<template v-else>
+							<div
+								class="session-item-info"
+								@dblclick.stop="startEdit(session)"
+							>
+								<span class="session-item-title">{{
+									session.title || '新会话'
+								}}</span>
+								<span class="session-item-time">{{
+									formatTime(session.createTime || session.updateTime) || '—'
+								}}</span>
+							</div>
+							<div class="session-item-actions">
+								<v-btn
+									icon
+									variant="text"
+									density="compact"
+									size="x-small"
+									class="action-btn--edit"
+									title="重命名"
+									@click.stop="startEdit(session)"
+								>
+									<v-icon size="14">mdi-pencil-outline</v-icon>
+								</v-btn>
+								<v-btn
+									icon
+									variant="text"
+									density="compact"
+									size="x-small"
+									class="action-btn--star"
+									title="收藏"
+									@click.stop="handlePin(session)"
+								>
+									<v-icon size="14" :color="session.isPinned ? '#f59e0b' : ''">
+										{{ session.isPinned ? 'mdi-star' : 'mdi-star-outline' }}
+									</v-icon>
+								</v-btn>
+								<v-btn
+									icon
+									variant="text"
+									density="compact"
+									size="x-small"
+									class="action-btn--danger"
+									title="删除"
+									@click.stop="handleDelete(session)"
+								>
+									<v-icon size="14">mdi-delete-outline</v-icon>
+								</v-btn>
+							</div>
+						</template>
+					</div>
+
+					<div v-if="store.sessions.length === 0" class="empty-sessions">
+						暂无历史会话
+					</div>
 				</div>
-			</div>
 
-			<!-- Bottom: New Session Button -->
-			<div class="sidebar-bottom">
-				<v-btn
-					block
-					variant="outlined"
-					color="primary"
-					prepend-icon="mdi-plus-circle-outline"
-					class="new-session-btn"
-					@click="handleCreateNewSession"
-				>
-					新建分析会话
-				</v-btn>
-			</div>
-		</div>
-
-		<!-- Collapsed FAB: floats at top-left of chat area -->
-		<v-btn
-			v-show="store.chatSidebarCollapsed"
-			icon
-			variant="tonal"
-			color="primary"
-			size="small"
-			class="expand-fab"
-			title="展开历史会话"
-			@click="store.chatSidebarCollapsed = false"
+				<!-- Bottom: New Session Button -->
+				<div class="sidebar-bottom">
+					<v-btn
+						block
+						variant="outlined"
+						color="primary"
+						prepend-icon="mdi-plus-circle-outline"
+						class="new-session-btn"
+						@click="handleCreateNewSession"
+					>
+						新建分析会话
+					</v-btn>
+				</div>
+			</div></v-card
 		>
-			<v-icon size="18">mdi-chevron-right</v-icon>
-		</v-btn>
-	</div>
-
+	</v-dialog>
 	<!-- Confirm Dialog -->
 	<v-dialog v-model="showDeleteConfirm" max-width="360">
 		<v-card rounded="xl">
@@ -200,12 +191,14 @@ async function handleCreateNewSession() {
 	if (!store.currentAgentId) return;
 	try {
 		await store.createNewSession(store.currentAgentId);
+		store.chatSidebarCollapsed = true;
 	} catch (e) {
 		console.error('创建会话失败', e);
 	}
 }
 
 async function handleSelectSession(session: ChatSession) {
+	store.chatSidebarCollapsed = true;
 	if (store.currentSession?.id === session.id) return;
 	try {
 		await store.selectSession(session);
@@ -267,41 +260,13 @@ async function confirmDelete() {
 </script>
 
 <style scoped>
-/* ── Wrapper: drives the width transition ────────────────────────────────────── */
-.sidebar-wrapper {
-	position: relative;
-	width: 260px;
-	min-width: 260px;
-	transition:
-		width 0.25s ease,
-		min-width 0.25s ease;
-	overflow: visible;
-	height: 100%;
-	flex-shrink: 0;
-}
-
-.sidebar-wrapper.collapsed {
-	width: 0;
-	min-width: 0;
-}
-
-/* ── Expanded panel ──────────────────────────────────────────────────────────── */
 .chat-sidebar {
-	width: 260px;
-	background: #f8fafc;
-	border-right: 1px solid #e8edf2;
 	display: flex;
 	flex-direction: column;
-	height: 100%;
-	overflow: hidden;
-	transition: opacity 0.2s ease;
+	max-height: min(560px, 75dvh);
+	background: white;
+	padding: 8px;
 }
-
-.collapsed .chat-sidebar {
-	opacity: 0;
-	pointer-events: none;
-}
-
 /* ── Header ─────────────────────────────────────────────────────────────────── */
 .sidebar-header {
 	display: flex;
@@ -449,33 +414,9 @@ async function confirmDelete() {
 	border-radius: 10px !important;
 }
 
-/* ── Collapsed expand FAB ────────────────────────────────────────────────────── */
-.expand-fab {
-	position: absolute;
-	top: 10px;
-	left: 8px;
-	z-index: 10;
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
-}
-
-/* ── Scrollbar ───────────────────────────────────────────────────────────────── */
-.custom-scrollbar::-webkit-scrollbar {
-	width: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-	background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-	background: #cbd5e1;
-	border-radius: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-	background: #94a3b8;
-}
-
-@media (max-width: 768px) {
-	.sidebar-wrapper {
-		display: none;
+@media (hover: none) {
+	.session-item-actions {
+		display: flex;
 	}
 }
 </style>

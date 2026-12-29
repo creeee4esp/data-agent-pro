@@ -88,3 +88,34 @@
 		box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
 	}
 }
+
+html {
+	overflow-y: auto;
+}
+.v-application {
+	font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+	color: #1c2c49;
+}
+.base-drawer__content header h1.text-h4 {
+	font-size: 25px !important;
+	color: #172344 !important;
+	line-height: 1.45;
+}
+.base-drawer__content header {
+	flex-wrap: wrap;
+	gap: 16px;
+}
+.base-drawer__content :is(.v-container, .page-shell) > .v-card.rounded-lg {
+	border-radius: 14px !important;
+	border-color: #e2e8f4;
+	box-shadow: 0 3px 12px #1b336005;
+}
+.base-drawer__content .v-data-table thead th {
+	background: #f5f7fd;
+	color: #536481;
+}
+@media (max-width: 700px) {
+	.base-drawer__content :is(.page-shell, .v-container.pa-8) {
+		padding: 18px 14px !important;
+	}
+}
