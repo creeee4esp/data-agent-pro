@@ -60,6 +60,8 @@ public class FollowUpTurns {
 				turn.put("turnId", row.getId());
 				turn.put("reusable", reason == null);
 				turn.put("reason", reason);
+				// 有执行成功的 SQL 就有保存的结果行，只问结果时可以直接用
+				turn.put("hasResult", row.getSqlCount() != null && row.getSqlCount() > 0);
 				turns.add(turn);
 			}
 			return turns;

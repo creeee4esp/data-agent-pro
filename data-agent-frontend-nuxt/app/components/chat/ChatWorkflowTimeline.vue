@@ -213,6 +213,11 @@ const NODE_LABEL_MAP: Record<string, NodeDef> = {
 		label: '说明未完成原因',
 		icon: 'mdi-information-outline',
 	},
+	ResultAnswerNode: {
+		nodeName: 'ResultAnswerNode',
+		label: '根据之前的结果回答',
+		icon: 'mdi-table-eye',
+	},
 	PlannerNode: {
 		nodeName: 'PlannerNode',
 		label: '制定计划',

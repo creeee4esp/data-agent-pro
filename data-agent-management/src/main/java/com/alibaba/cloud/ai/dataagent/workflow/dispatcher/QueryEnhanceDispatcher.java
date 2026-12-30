@@ -22,6 +22,7 @@ import com.alibaba.cloud.ai.dataagent.util.StateUtil;
 import lombok.extern.slf4j.Slf4j;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE_OUTPUT;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.RESULT_ANSWER_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SCHEMA_RECALL_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_EXPLAIN_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TURN_REUSE_NODE;
@@ -55,6 +56,10 @@ public class QueryEnhanceDispatcher implements EdgeAction {
 		else if (TurnReuseDispatcher.isReuse(state)) {
 			log.info("Query is a follow-up that reuses an earlier turn, proceeding to turn reuse");
 			return TURN_REUSE_NODE;
+		}
+		else if (ResultAnswerDispatcher.isResultAnswer(state)) {
+			log.info("Query asks about an earlier result, answering from the saved rows");
+			return RESULT_ANSWER_NODE;
 		}
 		else {
 			log.info("Query process output is valid, proceeding to schema recall");

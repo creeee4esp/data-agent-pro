@@ -30,9 +30,10 @@ import java.util.Set;
  * <ol>
  * <li>R-NEW：没有 follow_up、based_on_turn 为空或不在轮次索引里、changes 含 NEW_TOPIC 或非法类型 →
  * NEW，完整流程</li>
- * <li>R-RESULT：about_previous_result → ABOUT_RESULT，第一版走完整流程</li>
- * <li>R-EXTEND：needs_new_data → EXTEND，第一版走完整流程</li>
- * <li>R-REFINE：其余（包括 changes 为空的"再算一遍"）→ REFINE，复用；那一轮不能复用、或者影子模式时，走完整流程</li>
+ * <li>R-RESULT：about_previous_result → ABOUT_RESULT；那一轮有保存的结果时用结果直接回答（RESULT），否则按
+ * R-REFINE 处理</li>
+ * <li>R-EXTEND：needs_new_data → EXTEND，重新找表，沿用那一轮的知识</li>
+ * <li>R-REFINE：其余（包括 changes 为空的"再算一遍"）→ REFINE，沿用那一轮的表和知识；那一轮不能复用、或者影子模式时，走完整流程</li>
  * </ol>
  */
 public final class FollowUpRouter {
@@ -79,7 +80,13 @@ public final class FollowUpRouter {
 		if (decision.isAboutPreviousResult()) {
 			decision.setRule("R-RESULT");
 			decision.setType("ABOUT_RESULT");
-			decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
+			if (reuseEnabled && Boolean.TRUE.equals(base.get("hasResult"))) {
+				// 用那一轮保存的结果直接回答；回答不了时 ResultAnswerNode 再按修改处理
+				decision.setExecuted(FollowUpDecision.EXECUTED_RESULT);
+			}
+			else {
+				refineOrFull(decision, base, followUp.getBasedOnTurn(), reuseEnabled);
+			}
 		}
 		else if (decision.isNeedsNewData()) {
 			decision.setRule("R-EXTEND");
@@ -89,14 +96,33 @@ public final class FollowUpRouter {
 		else {
 			decision.setRule("R-REFINE");
 			decision.setType("REFINE");
-			decision.setExecuted(reuseEnabled ? FollowUpDecision.EXECUTED_REUSE : FollowUpDecision.EXECUTED_FULL);
-			if (reuseEnabled && !Boolean.TRUE.equals(base.get("reusable"))) {
-				// 判断是修改，但那一轮的产物不够复用（没有选表或 SQL、太旧）：走完整流程，记下原因
-				decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
-				decision.setFallback("第 " + followUp.getBasedOnTurn() + " 轮不能复用：" + base.get("reason"));
-			}
+			refineOrFull(decision, base, followUp.getBasedOnTurn(), reuseEnabled);
 		}
 		return decision;
+	}
+
+	/** 沿用那一轮的表；那一轮不能复用、或者影子模式时走完整流程 */
+	public static void refineOrFull(FollowUpDecision decision, Map<String, Object> base, Integer basedOnTurn,
+			boolean reuseEnabled) {
+		decision.setExecuted(reuseEnabled ? FollowUpDecision.EXECUTED_REUSE : FollowUpDecision.EXECUTED_FULL);
+		if (reuseEnabled && !Boolean.TRUE.equals(base.get("reusable"))) {
+			// 那一轮的产物不够复用（没有选表或 SQL、太旧）：走完整流程，记下原因
+			decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
+			decision.setFallback("第 " + basedOnTurn + " 轮不能复用：" + base.get("reason"));
+		}
+	}
+
+	/** 轮次索引里的那一轮，找不到时为 null */
+	public static Map<String, Object> findTurn(List<Map<String, Object>> turns, Integer turnNo) {
+		if (turns == null || turnNo == null) {
+			return null;
+		}
+		for (Map<String, Object> turn : turns) {
+			if (turn.get("turnNo") instanceof Number number && number.intValue() == turnNo) {
+				return turn;
+			}
+		}
+		return null;
 	}
 
 	private static FollowUpDecision newTopic() {
@@ -105,15 +131,6 @@ public final class FollowUpRouter {
 		decision.setType("NEW");
 		decision.setExecuted(FollowUpDecision.EXECUTED_FULL);
 		return decision;
-	}
-
-	private static Map<String, Object> findTurn(List<Map<String, Object>> turns, int turnNo) {
-		for (Map<String, Object> turn : turns) {
-			if (turn.get("turnNo") instanceof Number number && number.intValue() == turnNo) {
-				return turn;
-			}
-		}
-		return null;
 	}
 
 	/** 变化列表；出现列表之外的类型时返回 null，按 based_on_turn = null 处理 */

@@ -101,8 +101,23 @@ class FollowUpRouterTest {
 
 		assertEquals("R-RESULT", decision.getRule());
 		assertEquals("ABOUT_RESULT", decision.getType());
-		assertEquals(FollowUpDecision.EXECUTED_FULL, decision.getExecuted());
+		// 那一轮没有保存的结果：按修改处理，沿用表
+		assertEquals(FollowUpDecision.EXECUTED_REUSE, decision.getExecuted());
 		assertEquals("turn-3", decision.getParentTurnId());
+	}
+
+	@Test
+	void ruleResult_answersFromSavedRowsWhenTheTurnHasThem() {
+		QueryEnhanceOutputDTO.FollowUp followUp = followUp(1);
+		followUp.setAboutPreviousResult(true);
+		List<Map<String, Object>> turns = List
+			.of(Map.of("turnNo", 1, "turnId", "turn-1", "reusable", true, "hasResult", true));
+
+		assertEquals(FollowUpDecision.EXECUTED_RESULT,
+				FollowUpRouter.decide(followUp, turns, false, true).getExecuted());
+		// 影子模式不直接回答
+		assertEquals(FollowUpDecision.EXECUTED_FULL,
+				FollowUpRouter.decide(followUp, turns, false, false).getExecuted());
 	}
 
 	@Test

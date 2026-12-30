@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_DECISION;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.RESULT_ANSWER_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_EXPLAIN_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_REASON;
@@ -169,7 +170,8 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 	}
 
 	/** 写入或改写追问路线的节点（spec 6.4～6.6） */
-	private static final Set<String> FOLLOW_UP_NODES = Set.of(QUERY_ENHANCE_NODE, TURN_REUSE_NODE, SQL_GENERATE_NODE);
+	private static final Set<String> FOLLOW_UP_NODES = Set.of(QUERY_ENHANCE_NODE, TURN_REUSE_NODE, SQL_GENERATE_NODE,
+			RESULT_ANSWER_NODE);
 
 	/** 说明原因的节点执行完时，把原因记到 trace 上（stop-explain spec 4.3） */
 	private void markStop(String nodeId, Map<String, Object> state, String threadId) {

@@ -252,15 +252,19 @@ public class DataAgentConfiguration implements DisposableBean {
 			.addNode(SEMANTIC_CONSISTENCY_NODE,
 					nodeBeanUtil.getNodeBeanAsync(SEMANTIC_CONSISTENCY_NODE, SemanticConsistencyNode.class))
 			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HUMAN_FEEDBACK_NODE, HumanFeedbackNode.class))
-			.addNode(STOP_EXPLAIN_NODE, nodeBeanUtil.getNodeBeanAsync(STOP_EXPLAIN_NODE, StopExplainNode.class));
+			.addNode(STOP_EXPLAIN_NODE, nodeBeanUtil.getNodeBeanAsync(STOP_EXPLAIN_NODE, StopExplainNode.class))
+			.addNode(RESULT_ANSWER_NODE, nodeBeanUtil.getNodeBeanAsync(RESULT_ANSWER_NODE, ResultAnswerNode.class));
 
 		stateGraph.addEdge(START, INTENT_RECOGNITION_NODE)
 			.addConditionalEdges(INTENT_RECOGNITION_NODE, edge_async(new IntentRecognitionDispatcher()),
 					Map.of(EVIDENCE_RECALL_NODE, EVIDENCE_RECALL_NODE, END, END))
 			.addEdge(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE)
 			.addConditionalEdges(QUERY_ENHANCE_NODE, edge_async(new QueryEnhanceDispatcher()),
-					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, TURN_REUSE_NODE, TURN_REUSE_NODE, STOP_EXPLAIN_NODE,
-							STOP_EXPLAIN_NODE))
+					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, TURN_REUSE_NODE, TURN_REUSE_NODE, RESULT_ANSWER_NODE,
+							RESULT_ANSWER_NODE, STOP_EXPLAIN_NODE, STOP_EXPLAIN_NODE))
+			// 只问之前的结果：用保存的结果回答；不够时按修改处理（follow-up-reuse-v2 spec）
+			.addConditionalEdges(RESULT_ANSWER_NODE, edge_async(new ResultAnswerDispatcher()),
+					Map.of(END, END, TURN_REUSE_NODE, TURN_REUSE_NODE, SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))
 			// 追问复用：还原上一轮的选表后直接规划，还原失败走完整流程（spec 6.5）
 			.addConditionalEdges(TURN_REUSE_NODE, edge_async(new TurnReuseDispatcher()),
 					Map.of(PLANNER_NODE, PLANNER_NODE, SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))

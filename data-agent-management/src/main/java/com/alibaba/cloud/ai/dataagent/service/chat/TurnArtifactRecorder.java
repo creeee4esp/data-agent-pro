@@ -91,7 +91,19 @@ public class TurnArtifactRecorder implements GraphLifecycleListener {
 		}
 		try {
 			switch (nodeId) {
-				case QUERY_ENHANCE_NODE -> recordQueryAndRoute(turnId, state);
+				case QUERY_ENHANCE_NODE -> {
+					recordQueryAndRoute(turnId, state);
+					// 追问时可能并进了上一轮的知识
+					recordEvidence(turnId, state);
+				}
+				case RESULT_ANSWER_NODE -> {
+					recordAnswer(turnId, nodeId, state);
+					Object decisionRaw = state.get(FOLLOW_UP_DECISION);
+					if (state.get(FINAL_ANSWER) == null && decisionRaw != null) {
+						// 结果不够回答，改为重新查询：更新路线
+						recordRoute(turnId, LENIENT.convertValue(decisionRaw, FollowUpDecision.class));
+					}
+				}
 				case TURN_REUSE_NODE -> recordReuse(turnId, state);
 				case TABLE_RELATION_NODE -> recordSchema(turnId, state);
 				case PLANNER_NODE -> recordPlan(turnId, state);

@@ -30,6 +30,7 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.PYTHON_ANALYZE_NO
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.PYTHON_GENERATE_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.REPORT_GENERATOR_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.RESULT_ANSWER_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SEMANTIC_CONSISTENCY_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TABLE_RELATION_NODE;
@@ -43,7 +44,7 @@ public final class NodeNames {
 	public static final Set<String> STEERABLE = Collections
 		.unmodifiableSet(new HashSet<>(Arrays.asList(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE, TABLE_RELATION_NODE,
 				FEASIBILITY_ASSESSMENT_NODE, PLANNER_NODE, SQL_GENERATE_NODE, SEMANTIC_CONSISTENCY_NODE,
-				PYTHON_GENERATE_NODE, PYTHON_ANALYZE_NODE, REPORT_GENERATOR_NODE)));
+				PYTHON_GENERATE_NODE, PYTHON_ANALYZE_NODE, REPORT_GENERATOR_NODE, RESULT_ANSWER_NODE)));
 
 	/** 每个计划步骤都会跑一次的节点：同一节点按计划步骤区分 */
 	public static final Set<String> PER_PLAN_STEP = Collections.unmodifiableSet(new HashSet<>(
@@ -64,6 +65,8 @@ public final class NodeNames {
 		LABELS.put(PYTHON_GENERATE_NODE, "生成 Python 代码");
 		LABELS.put(PYTHON_ANALYZE_NODE, "分析代码运行结果");
 		LABELS.put(REPORT_GENERATOR_NODE, "生成报告");
+		LABELS.put(RESULT_ANSWER_NODE, "根据之前的结果回答");
+		RESPONSIBILITIES.put(RESULT_ANSWER_NODE, "用之前某一轮保存的查询结果直接回答追问，不重新查数；只改回答的方式或重点时从这里重来");
 
 		RESPONSIBILITIES.put(EVIDENCE_RECALL_NODE,
 				"按用户问题查找业务知识和智能体知识（指标口径、名词解释、问答）。用户补充了新的业务名词、要求按某条知识的口径、或者之前找到的知识不对时从这里重来");

@@ -168,22 +168,27 @@ public class AgentKnowledgeRetriever {
 
 	/** 查出候选父块的全部子块，拼回父块正文：parentId -> 正文。 */
 	private Map<String, String> loadParents(String agentId, List<Document> candidates) {
-		List<Object> parentIds = new ArrayList<>();
+		List<String> parentIds = new ArrayList<>();
 		for (Document d : candidates) {
 			Object parentId = d.getMetadata().get(DocumentMetadataConstant.PARENT_ID);
 			if (parentId != null) {
 				parentIds.add(parentId.toString());
 			}
 		}
+		return loadParentTexts(agentId, parentIds);
+	}
+
+	/** 按父块 id 拼回父块正文：parentId -> 正文。追问沿用上一轮的知识时也用它（follow-up-reuse-v2 spec） */
+	public Map<String, String> loadParentTexts(String agentId, List<String> parentIds) {
 		Map<String, String> texts = new HashMap<>();
-		if (parentIds.isEmpty()) {
+		if (parentIds == null || parentIds.isEmpty()) {
 			return texts;
 		}
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
 		Filter.Expression filter = b.and(
 				b.and(b.eq(Constant.AGENT_ID, agentId),
 						b.eq(DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.AGENT_KNOWLEDGE)),
-				b.in(DocumentMetadataConstant.PARENT_ID, parentIds))
+				b.in(DocumentMetadataConstant.PARENT_ID, new ArrayList<Object>(parentIds)))
 			.build();
 		Map<String, List<Document>> children = new HashMap<>();
 		for (Document d : vectorStoreService.getDocumentsOnlyByFilter(filter, MAX_CHILDREN_PER_QUERY)) {

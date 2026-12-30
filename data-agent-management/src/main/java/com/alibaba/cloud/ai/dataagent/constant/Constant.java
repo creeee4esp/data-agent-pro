@@ -134,6 +134,9 @@ public final class Constant {
 	 */
 	public static final String STOP_EXPLAIN_NODE = "STOP_EXPLAIN_NODE";
 
+	/** 只问上一轮的结果时，用那一轮保存的结果直接回答（docs/specs/2026-12-30-follow-up-reuse-v2-spec.md） */
+	public static final String RESULT_ANSWER_NODE = "RESULT_ANSWER_NODE";
+
 	/**
 	 * 为什么走不下去，{@code Map}：{node, reason, detail}。由发现问题的节点写入；只在 dispatcher 里判断的情况由
 	 * {@code StopReasons#resolve} 根据状态推断

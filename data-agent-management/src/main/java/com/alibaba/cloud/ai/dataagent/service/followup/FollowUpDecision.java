@@ -36,6 +36,9 @@ public class FollowUpDecision {
 
 	public static final String EXECUTED_FULL = "FULL";
 
+	/** 只问上一轮的结果：不重新查数，用那一轮保存的结果回答 */
+	public static final String EXECUTED_RESULT = "RESULT";
+
 	/** R-NEW、R-RESULT、R-EXTEND、R-REFINE */
 	private String rule;
 

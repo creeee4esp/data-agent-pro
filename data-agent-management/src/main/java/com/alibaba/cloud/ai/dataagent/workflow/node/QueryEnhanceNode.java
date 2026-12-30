@@ -26,13 +26,17 @@ import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpDecision;
 import com.alibaba.cloud.ai.dataagent.service.followup.FollowUpRouter;
+import com.alibaba.cloud.ai.dataagent.service.followup.KnowledgeCarryOver;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,7 +47,7 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
  */
 @Slf4j
 @Component
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class QueryEnhanceNode implements NodeAction {
 
 	private final LlmService llmService;
@@ -51,6 +55,14 @@ public class QueryEnhanceNode implements NodeAction {
 	private final JsonParseUtil jsonParseUtil;
 
 	private final DataAgentProperties properties;
+
+	/** 追问时沿用依据那一轮的知识；没有注入（部分单元测试）时不沿用 */
+	private KnowledgeCarryOver knowledgeCarryOver;
+
+	@Autowired(required = false)
+	public void setKnowledgeCarryOver(KnowledgeCarryOver knowledgeCarryOver) {
+		this.knowledgeCarryOver = knowledgeCarryOver;
+	}
 
 	@Override
 	public Map<String, Object> apply(OverAllState state) throws Exception {
@@ -63,6 +75,8 @@ public class QueryEnhanceNode implements NodeAction {
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
 		List<Map<String, Object>> turns = turnIndex(state);
 		boolean forced = StateUtil.getObjectValue(state, FOLLOW_UP_FORCED, Boolean.class, false);
+		String agentId = StateUtil.getStringValue(state, AGENT_ID, null);
+		List<Map<String, Object>> evidenceItems = evidenceItems(state);
 
 		// 构建查询处理提示：模型只看多轮历史，能不能复用由代码按轮次索引判断（spec 6.2）
 		String prompt = PromptHelper.appendSteering(
@@ -79,12 +93,13 @@ public class QueryEnhanceNode implements NodeAction {
 						ChatResponseUtil.createPureResponse(TextType.JSON.getStartSign())),
 				Flux.just(ChatResponseUtil.createPureResponse(TextType.JSON.getEndSign()),
 						ChatResponseUtil.createResponse("\n问题增强完成！")),
-				output -> handleQueryEnhance(output, turns, forced));
+				output -> handleQueryEnhance(output, turns, forced, agentId, evidence, evidenceItems));
 
 		return Map.of(QUERY_ENHANCE_NODE_OUTPUT, generator);
 	}
 
-	private Map<String, Object> handleQueryEnhance(String llmOutput, List<Map<String, Object>> turns, boolean forced) {
+	private Map<String, Object> handleQueryEnhance(String llmOutput, List<Map<String, Object>> turns, boolean forced,
+			String agentId, String evidence, List<Map<String, Object>> evidenceItems) {
 		// 获取处理结果
 		String enhanceResult = MarkdownParserUtil.extractRawText(llmOutput.trim());
 		log.debug("Query enhance result: {}", enhanceResult);
@@ -107,10 +122,39 @@ public class QueryEnhanceNode implements NodeAction {
 		if (decision != null) {
 			log.info("Follow-up route: rule={}, type={}, basedOnTurn={}, executed={}", decision.getRule(),
 					decision.getType(), decision.getBasedOnTurn(), decision.getExecuted());
-			return Map.of(QUERY_ENHANCE_NODE_OUTPUT, queryEnhanceOutputDTO, FOLLOW_UP_DECISION, decision);
+			Map<String, Object> result = new HashMap<>();
+			result.put(QUERY_ENHANCE_NODE_OUTPUT, queryEnhanceOutputDTO);
+			result.put(FOLLOW_UP_DECISION, decision);
+			carryOverKnowledge(decision, agentId, evidence, evidenceItems, result);
+			return result;
 		}
 		// 返回处理结果
 		return Map.of(QUERY_ENHANCE_NODE_OUTPUT, queryEnhanceOutputDTO);
+	}
+
+	/** 追问（不是新问题）时，把依据那一轮用到、这一轮没召回到的知识并进 EVIDENCE（follow-up-reuse-v2 spec） */
+	private void carryOverKnowledge(FollowUpDecision decision, String agentId, String evidence,
+			List<Map<String, Object>> evidenceItems, Map<String, Object> result) {
+		if (knowledgeCarryOver == null || decision.getParentTurnId() == null || "NEW".equals(decision.getType())) {
+			return;
+		}
+		KnowledgeCarryOver.Carried carried = knowledgeCarryOver.carry(agentId, decision.getParentTurnId(),
+				decision.getBasedOnTurn(), evidenceItems);
+		if (carried.isEmpty()) {
+			return;
+		}
+		boolean none = evidence == null || evidence.isBlank() || "无".equals(evidence.trim());
+		result.put(EVIDENCE, none ? carried.text() : evidence + "\n\n" + carried.text());
+		List<Map<String, Object>> items = new ArrayList<>(evidenceItems);
+		items.addAll(carried.items());
+		result.put(EVIDENCE_ITEMS, items);
+		log.info("Carried over {} knowledge item(s) from turn {}", carried.items().size(), decision.getBasedOnTurn());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> evidenceItems(OverAllState state) {
+		Object value = state.value(EVIDENCE_ITEMS).orElse(null);
+		return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
 	}
 
 	@SuppressWarnings("unchecked")

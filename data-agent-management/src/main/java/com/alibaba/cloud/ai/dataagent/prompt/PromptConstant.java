@@ -66,6 +66,11 @@ public class PromptConstant {
 		return new PromptTemplate(PromptLoader.loadPrompt("stop-explain"));
 	}
 
+	// 只问之前某一轮的结果时用保存的结果回答（docs/specs/2026-12-30-follow-up-reuse-v2-spec.md）
+	public static PromptTemplate getResultAnswerPromptTemplate() {
+		return new PromptTemplate(PromptLoader.loadPrompt("result-answer"));
+	}
+
 	public static PromptTemplate getMixSelectorPromptTemplate() {
 		return new PromptTemplate(PromptLoader.loadPrompt("mix-selector"));
 	}
