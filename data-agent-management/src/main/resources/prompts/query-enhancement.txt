@@ -25,12 +25,13 @@
    - 完整保留用户的指标、维度、过滤条件、步骤要求和“不要绘图”等限制；
    - 不假设任何表名或字段名；
    - 生成独立、无歧义的 `canonical_query`，包含从之前轮次沿用的条件；只用自然语言，不扩大问题，不增加分析目标，不删除用户限制。
+   - 如果多轮历史里最近一轮只有"回复"、没有 SQL，而且那条回复是在向用户提问或说明缺少什么信息，最新输入在回答它：把那一轮的问题和这次的回答合起来生成 `canonical_query`，用户在回答里给出的定义、口径和条件都要保留。
 3. 追问判断 `follow_up`：
    - 多轮历史为“(无)”时，follow_up 输出 null；
    - 否则判断最新输入是不是在之前某一轮的基础上修改：
      - based_on_turn：所依据的轮次号，可以是原文里的轮次，也可以是摘要里注明的轮次。与之前的轮次都无关、或拿不准时填 null；
      - changes：相对那一轮的变化，type 只能取：ADD_FILTER（增加条件）、REMOVE_FILTER（撤销条件，例如“不看华东了”）、CHANGE_TIME（换时间范围）、ADD_COMPARE（增加同比、环比等对比）、CHANGE_DIMENSION（换或增加分组维度；“为什么……”这类需要往下拆分的问题也属于此类）、ADD_METRIC（增加指标）、CHANGE_METRIC（换指标或口径）、CHANGE_SORT_LIMIT（排序、前 N 名）、NEW_TOPIC（换了话题）；value 用一句话写具体变化。没有变化（例如“再算一遍”）时为空数组；
-     - needs_new_data：看那一轮的选表和选表原因。选表里列出的只是那一轮选中的列，同一张表的其他列没有列出，所以只有明显需要这些表以外的数据时才填 true，否则填 false；
+     - needs_new_data：看那一轮的选表和选表原因。选表里列出的只是那一轮选中的列，同一张表的其他列没有列出，所以只有明显需要这些表以外的数据时才填 true，否则填 false。最新输入是在回答那一轮的提问、而回答说明需要那一轮选表以外的数据时，也填 true；
      - about_previous_result：只问那一轮的结果本身（例如解释某个数、哪一项最大），不需要重新查数时填 true。“为什么……”不属于此类；
    - follow_up 只描述变化，不决定怎么执行。
 
@@ -77,6 +78,29 @@ Evidence：无
   "follow_up": \{
     "based_on_turn": 1,
     "changes": [\{"type": "ADD_FILTER", "value": "地区 = 华东"\}],
+    "needs_new_data": false,
+    "about_previous_result": false
+  \}
+\}
+
+多轮历史：
+第 1 轮问：上个月华东的 KMV 是多少？
+  口径：统计 2025-10-01 至 2025-10-31 华东地区的 KMV
+  选表：trade_order(order_id, buyer_id, pay_time, receiver_province)
+  回复：我不确定 KMV 指什么，能说明一下它的含义或计算方式吗？比如是买家数、订单数还是金额？
+
+当前时间：2025-11-08 11:11:12
+
+Evidence：无
+
+最新输入：KMV 是月活跃买家数，就是当月有支付订单的去重买家数
+
+\{
+  "understanding": "回答第 1 轮的提问：KMV 指当月有支付订单的去重买家数，时间和地区沿用第 1 轮",
+  "canonical_query": "统计 2025-10-01 至 2025-10-31 华东地区有支付订单的去重买家数（KMV，月活跃买家数）",
+  "follow_up": \{
+    "based_on_turn": 1,
+    "changes": [\{"type": "CHANGE_METRIC", "value": "KMV = 当月有支付订单的去重买家数"\}],
     "needs_new_data": false,
     "about_previous_result": false
   \}

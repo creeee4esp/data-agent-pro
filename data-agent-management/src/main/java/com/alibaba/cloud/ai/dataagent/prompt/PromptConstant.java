@@ -61,6 +61,11 @@ public class PromptConstant {
 		return new PromptTemplate(PromptLoader.loadPrompt("feasibility-assessment"));
 	}
 
+	// 走不下去时说明原因（docs/specs/2026-12-30-turn-context-and-stop-explain-spec.md 第 4.3 节）
+	public static PromptTemplate getStopExplainPromptTemplate() {
+		return new PromptTemplate(PromptLoader.loadPrompt("stop-explain"));
+	}
+
 	public static PromptTemplate getMixSelectorPromptTemplate() {
 		return new PromptTemplate(PromptLoader.loadPrompt("mix-selector"));
 	}

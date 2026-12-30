@@ -22,7 +22,6 @@ import com.alibaba.cloud.ai.dataagent.util.StateUtil;
 import java.util.Optional;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 
 public class TableRelationDispatcher implements EdgeAction {
 
@@ -38,9 +37,8 @@ public class TableRelationDispatcher implements EdgeAction {
 			if (isRetryableError(errorFlag) && retryCount < MAX_RETRY_COUNT) {
 				return TABLE_RELATION_NODE;
 			}
-			else {
-				return END;
-			}
+			// 选不出表：由模型说明原因（spec 4.3）
+			return STOP_EXPLAIN_NODE;
 		}
 
 		Optional<String> tableRelationOutput = state.value(TABLE_RELATION_OUTPUT);
@@ -48,8 +46,8 @@ public class TableRelationDispatcher implements EdgeAction {
 			return FEASIBILITY_ASSESSMENT_NODE;
 		}
 
-		// no output, end
-		return END;
+		// 没有选表结果：由模型说明原因（spec 4.3）
+		return STOP_EXPLAIN_NODE;
 	}
 
 	private boolean isRetryableError(String errorMessage) {

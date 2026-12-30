@@ -206,16 +206,19 @@ public class TableRelationNode implements NodeAction {
 	private Flux<ChatResponse> processSchemaSelection(SchemaDTO schemaDTO, String input, String evidence,
 			OverAllState state, DbConfigBO agentDbConfig, Consumer<SchemaDTO> dtoConsumer) {
 		String schemaAdvice = StateUtil.getStringValue(state, SQL_GENERATE_SCHEMA_MISSING_ADVICE, null);
+		List<String> steering = StateUtil.getSteeringTexts(state);
 
 		Flux<ChatResponse> schemaFlux;
 		if (schemaAdvice != null) {
 			log.debug("[{}] Processing with schema supplement advice: {}", this.getClass().getSimpleName(),
 					schemaAdvice);
-			schemaFlux = nl2SqlService.fineSelect(schemaDTO, input, evidence, schemaAdvice, agentDbConfig, dtoConsumer);
+			schemaFlux = nl2SqlService.fineSelect(schemaDTO, input, evidence, schemaAdvice, agentDbConfig, steering,
+					dtoConsumer);
 		}
 		else {
 			log.info("[{}] Executing regular schema selection", this.getClass().getSimpleName());
-			schemaFlux = nl2SqlService.fineSelect(schemaDTO, input, evidence, null, agentDbConfig, dtoConsumer);
+			schemaFlux = nl2SqlService.fineSelect(schemaDTO, input, evidence, null, agentDbConfig, steering,
+					dtoConsumer);
 		}
 		return Flux
 			.just(ChatResponseUtil.createResponse("正在选择合适的数据表...\n"),

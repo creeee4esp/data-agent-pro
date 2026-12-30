@@ -128,6 +128,24 @@ public final class Constant {
 
 	public static final String HUMAN_FEEDBACK_NODE = "HUMAN_FEEDBACK_NODE";
 
+	/**
+	 * 走不下去时说明原因并结束这一轮（docs/specs/2026-12-30-turn-context-and-stop-explain-spec.md 第 4.3
+	 * 节）
+	 */
+	public static final String STOP_EXPLAIN_NODE = "STOP_EXPLAIN_NODE";
+
+	/**
+	 * 为什么走不下去，{@code Map}：{node, reason, detail}。由发现问题的节点写入；只在 dispatcher 里判断的情况由
+	 * {@code StopReasons#resolve} 根据状态推断
+	 */
+	public static final String STOP_REASON = "STOP_REASON";
+
+	/**
+	 * 这一轮召回到的知识，{@code List<Map>}：业务知识 {kind, id, name}，智能体知识 {kind, type, id, name,
+	 * chunkId}。只存能找回知识的标识，不存正文
+	 */
+	public static final String EVIDENCE_ITEMS = "EVIDENCE_ITEMS";
+
 	// Keys related to Python code execution
 	public static final String PYTHON_GENERATE_NODE = "PYTHON_GENERATE_NODE";
 

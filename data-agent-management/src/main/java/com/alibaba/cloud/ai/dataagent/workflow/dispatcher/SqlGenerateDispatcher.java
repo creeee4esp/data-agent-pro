@@ -47,15 +47,16 @@ public class SqlGenerateDispatcher implements EdgeAction {
 				log.info("SQL 生成失败，开始重试，当前次数: {}", currentCount);
 				return SQL_GENERATE_NODE;
 			}
-			log.error("SQL 生成失败，达到最大重试次数，结束流程");
-			return END;
+			log.error("SQL 生成失败，达到最大重试次数，说明原因后结束");
+			return STOP_EXPLAIN_NODE;
 		}
 		String sqlGenerateOutput = (String) optional.get();
 		log.debug("SQL 生成结果: {}", sqlGenerateOutput);
 
 		if (END.equals(sqlGenerateOutput)) {
-			log.info("检测到流程结束标志: {}", END);
-			return END;
+			// SQL 生成次数用完、或修复结果和失败的 SQL 相同：由模型说明原因（spec 4.3）
+			log.info("SQL 生成没能继续，说明原因后结束");
+			return STOP_EXPLAIN_NODE;
 		}
 		else if (SCHEMA_INSUFFICIENT_MARKER.equals(sqlGenerateOutput)) {
 			log.info("沿用的表不够，回到表召回走完整流程: {}", SCHEMA_RECALL_NODE);

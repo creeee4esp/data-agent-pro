@@ -38,8 +38,20 @@ public enum ArtifactKind {
 	/** 步骤级：{"columns", "rowCount", "rows", "truncated"}；rows 最多 turn.result-max-rows 行 */
 	RESULT,
 
-	/** 闲聊回复、无法回答的原因：{"text"} */
+	/**
+	 * 步骤级：这一步失败的 SQL 尝试，最多最近 3 次：{"attempts": [{"kind": GUARD/SEMANTIC/EXECUTE, "sql",
+	 * "reason"}]}。 后台整理知识时用来看"错在哪、怎么改对的"
+	 */
+	ATTEMPT,
+
+	/** 回复：闲聊回复、提问、走不下去的原因、报告开头的结论：{"text", "stopReason"?} */
 	ANSWER,
+
+	/**
+	 * 召回到的知识，只存能找回知识的标识：{"items": [{"kind", "id", "name", "type"?,
+	 * "chunkId"?}]}。正文不存，沿用时按 id 取当前内容
+	 */
+	EVIDENCE,
 
 	/** 问题改写的结果和它对问题的理解：{"resolvedQuery", "understanding"} */
 	QUERY,

@@ -19,6 +19,8 @@ import lombok.Builder;
 import lombok.Getter;
 import org.springframework.util.Assert;
 
+import java.util.List;
+
 /**
  * 召回的输入
  */
@@ -34,14 +36,19 @@ public final class SchemaLinkRequest {
 	// 召回的Business evidence
 	private final String evidence;
 
+	/** 用户在运行中补充的提示，agentic 召回的模型要看到；没有时为空列表 */
+	private final List<String> steering;
+
 	@Builder
-	public SchemaLinkRequest(Integer datasourceId, String agentId, String canonicalQuery, String evidence) {
+	public SchemaLinkRequest(Integer datasourceId, String agentId, String canonicalQuery, String evidence,
+			List<String> steering) {
 		Assert.notNull(datasourceId, "datasourceId must not be null");
 		Assert.hasText(canonicalQuery, "canonicalQuery must not be blank");
 		this.datasourceId = datasourceId;
 		this.agentId = agentId;
 		this.canonicalQuery = canonicalQuery;
 		this.evidence = evidence;
+		this.steering = steering == null ? List.of() : List.copyOf(steering);
 	}
 
 }

@@ -24,7 +24,6 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -47,23 +46,23 @@ class QueryEnhanceDispatcherTest {
 	}
 
 	@Test
-	void apply_emptyCanonicalQuery_routesToEnd() throws Exception {
+	void apply_emptyCanonicalQuery_routesToStopExplain() throws Exception {
 		OverAllState state = new OverAllState();
 		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
 		dto.setCanonicalQuery("");
 		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
-	void apply_nullCanonicalQuery_routesToEnd() throws Exception {
+	void apply_nullCanonicalQuery_routesToStopExplain() throws Exception {
 		OverAllState state = new OverAllState();
 		QueryEnhanceOutputDTO dto = new QueryEnhanceOutputDTO();
 		dto.setCanonicalQuery(null);
 		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, dto));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test

@@ -39,6 +39,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.FOLLOW_UP_DECISION;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_EXPLAIN_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_REASON;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TURN_REUSE_NODE;
 
 /**
@@ -138,6 +140,7 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 	public void after(String nodeId, Map<String, Object> state, RunnableConfig config, Long curTime) {
 		String threadId = threadId(config);
 		markFollowUpRoute(nodeId, state, threadId);
+		markStop(nodeId, state, threadId);
 		ActiveNode active = popActiveNode(threadId, nodeId);
 		if (active == null) {
 			return;
@@ -167,6 +170,21 @@ public class NodeTracingLifecycleListener implements GraphLifecycleListener {
 
 	/** 写入或改写追问路线的节点（spec 6.4～6.6） */
 	private static final Set<String> FOLLOW_UP_NODES = Set.of(QUERY_ENHANCE_NODE, TURN_REUSE_NODE, SQL_GENERATE_NODE);
+
+	/** 说明原因的节点执行完时，把原因记到 trace 上（stop-explain spec 4.3） */
+	private void markStop(String nodeId, Map<String, Object> state, String threadId) {
+		if (threadId == null || !STOP_EXPLAIN_NODE.equals(nodeId) || state == null) {
+			return;
+		}
+		try {
+			Object reason = state.get(STOP_REASON);
+			Object code = reason instanceof Map<?, ?> map ? map.get("reason") : null;
+			langfuseService.markStop(threadId, code == null ? "UNKNOWN" : code.toString());
+		}
+		catch (Exception e) {
+			log.warn("Failed to record the stop reason after node {}", nodeId, e);
+		}
+	}
 
 	/** 这些节点执行完时，把当前的追问路线记到 trace 上，供 Langfuse 按 tag 筛选 */
 	private void markFollowUpRoute(String nodeId, Map<String, Object> state, String threadId) {

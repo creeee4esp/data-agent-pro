@@ -22,6 +22,7 @@ import com.alibaba.cloud.ai.dataagent.connector.accessor.Accessor;
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptConstant;
+import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
 import com.alibaba.cloud.ai.dataagent.service.langfuse.TracingToolCallback;
@@ -107,7 +108,8 @@ public class SchemaCompletionAgent {
 		params.put("schema", SchemaCompletionTools.formatColumnsByTable(warmColumns));
 		List<String> enabled = properties.getSchemaLinking().getCompletionTools();
 		params.put("tools", SchemaCompletionTools.toolGuide(enabled));
-		String prompt = PromptConstant.getSchemaCompletionPromptTemplate().render(params);
+		String prompt = PromptHelper.appendSteering(PromptConstant.getSchemaCompletionPromptTemplate().render(params),
+				request.getSteering());
 
 		try {
 			// 这一次 call() 内部是多轮的"调工具 → 看结果 → 再决定"循环，由 Spring AI 完成，不在本项目代码里：

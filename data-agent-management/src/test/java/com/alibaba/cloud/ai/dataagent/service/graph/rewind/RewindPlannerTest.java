@@ -84,15 +84,15 @@ class RewindPlannerTest {
 	void candidates_onlySteerableNodes_dedupedByPlanStep_chronological_currentLast() {
 		List<RewindCandidate> candidates = RewindPlanner.plan(twoStepChain(), "SqlGenerateNode-7", twoStepSteps());
 
-		assertEquals(Arrays.asList(QUERY_ENHANCE_NODE, PLANNER_NODE, SQL_GENERATE_NODE, SQL_GENERATE_NODE),
-				nodes(candidates));
-		assertEquals(Arrays.asList("C1", "C2", "C3", "C4"),
+		assertEquals(Arrays.asList(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE, PLANNER_NODE, SQL_GENERATE_NODE,
+				SQL_GENERATE_NODE), nodes(candidates));
+		assertEquals(Arrays.asList("C1", "C2", "C3", "C4", "C5"),
 				candidates.stream().map(RewindCandidate::getId).collect(Collectors.toList()));
-		RewindCandidate step1Sql = candidates.get(2);
+		RewindCandidate step1Sql = candidates.get(3);
 		assertEquals(1, step1Sql.getPlanStep());
 		assertEquals(7, step1Sql.getCheckpointIndex(), "keeps the latest attempt of step 1's SQL");
 		assertEquals("第 1 步：生成 SQL", step1Sql.getLabel());
-		RewindCandidate current = candidates.get(3);
+		RewindCandidate current = candidates.get(4);
 		assertTrue(current.isCurrent());
 		assertEquals(11, current.getCheckpointIndex());
 		assertTrue(current.getLabel().contains("当前步骤"));
@@ -103,11 +103,13 @@ class RewindPlannerTest {
 	void dropFromStep_alignsToTheKthExecutionOfTheNode() {
 		List<RewindCandidate> candidates = RewindPlanner.plan(twoStepChain(), "SqlGenerateNode-7", twoStepSteps());
 
-		assertEquals("QueryEnhanceNode-2", candidates.get(0).getDropFromStepId());
-		assertEquals("PlannerNode-3", candidates.get(1).getDropFromStepId());
+		// 步骤记录里没有证据召回，回退到那里时前端不删步骤
+		assertNull(candidates.get(0).getDropFromStepId());
+		assertEquals("QueryEnhanceNode-2", candidates.get(1).getDropFromStepId());
+		assertEquals("PlannerNode-3", candidates.get(2).getDropFromStepId());
 		// 第 1 步 SQL 的最近一次是 SQL_GENERATE 的第 2 次执行
-		assertEquals("SqlGenerateNode-5", candidates.get(2).getDropFromStepId());
-		assertEquals("SqlGenerateNode-7", candidates.get(3).getDropFromStepId());
+		assertEquals("SqlGenerateNode-5", candidates.get(3).getDropFromStepId());
+		assertEquals("SqlGenerateNode-7", candidates.get(4).getDropFromStepId());
 	}
 
 	@Test
@@ -116,8 +118,9 @@ class RewindPlannerTest {
 
 		assertTrue(candidates.get(0).isResetsPlan());
 		assertTrue(candidates.get(1).isResetsPlan());
-		assertFalse(candidates.get(2).isResetsPlan());
+		assertTrue(candidates.get(2).isResetsPlan());
 		assertFalse(candidates.get(3).isResetsPlan());
+		assertFalse(candidates.get(4).isResetsPlan());
 	}
 
 	@Test

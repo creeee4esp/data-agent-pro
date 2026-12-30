@@ -23,6 +23,7 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.trace.ReadableSpan;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -169,6 +170,31 @@ public class LangfuseService {
 		}
 		catch (Exception e) {
 			log.warn("Failed to record resume attributes on span", e);
+		}
+	}
+
+	/**
+	 * 在 trace 上记下这一轮没能完成的原因（stop-explain spec 4.3）：加 tag {@code stop:<原因>}，保留已有的 tag。
+	 */
+	public void markStop(String threadId, String reason) {
+		Span span = getRootSpan(threadId);
+		if (!enabled || span == null || !span.isRecording()) {
+			return;
+		}
+		try {
+			List<String> tags = new ArrayList<>();
+			if (span instanceof ReadableSpan readable) {
+				List<String> existing = readable.getAttribute(TRACE_TAGS);
+				if (existing != null) {
+					tags.addAll(existing);
+				}
+			}
+			tags.add("stop:" + reason);
+			span.setAttribute(TRACE_TAGS, tags);
+			span.setAttribute(traceMetadata("stop_reason"), String.valueOf(reason));
+		}
+		catch (Exception e) {
+			log.warn("Failed to record stop reason on span", e);
 		}
 	}
 

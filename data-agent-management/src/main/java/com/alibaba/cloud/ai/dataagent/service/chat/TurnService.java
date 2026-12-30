@@ -20,11 +20,13 @@ import com.alibaba.cloud.ai.dataagent.entity.ChatSession;
 import com.alibaba.cloud.ai.dataagent.entity.ChatTurn;
 import com.alibaba.cloud.ai.dataagent.enums.ArtifactKind;
 import com.alibaba.cloud.ai.dataagent.enums.TurnStatus;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatMessageMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatSessionMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.ChatTurnMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
@@ -58,6 +60,28 @@ public class TurnService {
 
 	private final TurnArtifactService artifactService;
 
+	/** 查智能体启用的数据源，记到轮次上；没有注入（部分单元测试）时不记 */
+	private AgentDatasourceMapper agentDatasourceMapper;
+
+	@Autowired(required = false)
+	public void setAgentDatasourceMapper(AgentDatasourceMapper agentDatasourceMapper) {
+		this.agentDatasourceMapper = agentDatasourceMapper;
+	}
+
+	/** 这一轮开始时智能体启用的数据源；查不到时为空，不影响提问 */
+	private Integer activeDatasource(String agentId) {
+		if (agentDatasourceMapper == null || agentId == null || !agentId.matches("\\d+")) {
+			return null;
+		}
+		try {
+			return agentDatasourceMapper.selectActiveDatasourceIdByAgentId(Long.valueOf(agentId));
+		}
+		catch (RuntimeException e) {
+			log.warn("Failed to look up the active datasource of agent {}", agentId, e);
+			return null;
+		}
+	}
+
 	/** 会话里还没结束的轮次，没有时返回 null。 */
 	public ChatTurn findOpenTurn(String sessionId) {
 		return turnMapper.selectOpenBySession(sessionId);
@@ -86,6 +110,7 @@ public class TurnService {
 			.question(question)
 			.status(TurnStatus.RUNNING.name())
 			.threadId(threadId)
+			.datasourceId(activeDatasource(agentId))
 			.createTime(now)
 			.build();
 		turnMapper.insert(turn);

@@ -54,8 +54,8 @@ public interface ChatTurnMapper {
 	ChatTurn selectOpenBySession(@Param("sessionId") String sessionId);
 
 	@Insert("""
-			INSERT INTO chat_turn (id, session_id, turn_no, question, status, thread_id, create_time)
-			VALUES (#{id}, #{sessionId}, #{turnNo}, #{question}, #{status}, #{threadId}, #{createTime})
+			INSERT INTO chat_turn (id, session_id, turn_no, question, status, thread_id, datasource_id, create_time)
+			VALUES (#{id}, #{sessionId}, #{turnNo}, #{question}, #{status}, #{threadId}, #{datasourceId}, #{createTime})
 			""")
 	int insert(ChatTurn turn);
 

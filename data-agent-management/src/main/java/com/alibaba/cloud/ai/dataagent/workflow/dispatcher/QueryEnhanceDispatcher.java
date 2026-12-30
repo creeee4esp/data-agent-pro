@@ -23,8 +23,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NODE_OUTPUT;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SCHEMA_RECALL_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_EXPLAIN_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TURN_REUSE_NODE;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 
 /**
  * 根据查询增强结果决定下一个节点的分发器
@@ -40,8 +40,8 @@ public class QueryEnhanceDispatcher implements EdgeAction {
 
 		// 检查查询处理结果是否为空
 		if (queryProcessOutput == null) {
-			log.warn("Query process output is null, ending conversation");
-			return END;
+			log.warn("Query process output is null, explaining the stop");
+			return STOP_EXPLAIN_NODE;
 		}
 
 		// 检查规范化查询是否为空
@@ -49,8 +49,8 @@ public class QueryEnhanceDispatcher implements EdgeAction {
 				|| queryProcessOutput.getCanonicalQuery().trim().isEmpty();
 
 		if (isCanonicalQueryEmpty) {
-			log.warn("Query process output has an empty canonicalQuery, ending conversation");
-			return END;
+			log.warn("Query process output has an empty canonicalQuery, explaining the stop");
+			return STOP_EXPLAIN_NODE;
 		}
 		else if (TurnReuseDispatcher.isReuse(state)) {
 			log.info("Query is a follow-up that reuses an earlier turn, proceeding to turn reuse");

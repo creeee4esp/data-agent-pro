@@ -61,7 +61,8 @@ public class IntentRecognitionNode implements NodeAction {
 		String multiTurn = StateUtil.getStringValue(state, MULTI_TURN_CONTEXT, "(无)");
 
 		// 构建意图识别提示
-		String prompt = PromptHelper.buildIntentRecognitionPrompt(multiTurn, userInput);
+		String prompt = PromptHelper.appendSteering(PromptHelper.buildIntentRecognitionPrompt(multiTurn, userInput),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Built intent recognition prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行意图识别

@@ -168,6 +168,10 @@ public class DataAgentConfiguration implements DisposableBean {
 			keyStrategyHashMap.put(GENEGRATED_SEMANTIC_MODEL_PROMPT, KeyStrategy.REPLACE);
 			// EVIDENCE节点输出
 			keyStrategyHashMap.put(EVIDENCE, KeyStrategy.REPLACE);
+			// 这一轮召回到的知识的标识（spec 4.1）
+			keyStrategyHashMap.put(EVIDENCE_ITEMS, KeyStrategy.REPLACE);
+			// 走不下去的原因（spec 4.3）
+			keyStrategyHashMap.put(STOP_REASON, KeyStrategy.REPLACE);
 			// schema recall节点输出
 			keyStrategyHashMap.put(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, KeyStrategy.REPLACE);
 			keyStrategyHashMap.put(COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, KeyStrategy.REPLACE);
@@ -247,23 +251,25 @@ public class DataAgentConfiguration implements DisposableBean {
 			.addNode(SQL_GUARD_NODE, nodeBeanUtil.getNodeBeanAsync(SQL_GUARD_NODE, SqlGuardNode.class))
 			.addNode(SEMANTIC_CONSISTENCY_NODE,
 					nodeBeanUtil.getNodeBeanAsync(SEMANTIC_CONSISTENCY_NODE, SemanticConsistencyNode.class))
-			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HUMAN_FEEDBACK_NODE, HumanFeedbackNode.class));
+			.addNode(HUMAN_FEEDBACK_NODE, nodeBeanUtil.getNodeBeanAsync(HUMAN_FEEDBACK_NODE, HumanFeedbackNode.class))
+			.addNode(STOP_EXPLAIN_NODE, nodeBeanUtil.getNodeBeanAsync(STOP_EXPLAIN_NODE, StopExplainNode.class));
 
 		stateGraph.addEdge(START, INTENT_RECOGNITION_NODE)
 			.addConditionalEdges(INTENT_RECOGNITION_NODE, edge_async(new IntentRecognitionDispatcher()),
 					Map.of(EVIDENCE_RECALL_NODE, EVIDENCE_RECALL_NODE, END, END))
 			.addEdge(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE)
 			.addConditionalEdges(QUERY_ENHANCE_NODE, edge_async(new QueryEnhanceDispatcher()),
-					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, TURN_REUSE_NODE, TURN_REUSE_NODE, END, END))
+					Map.of(SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE, TURN_REUSE_NODE, TURN_REUSE_NODE, STOP_EXPLAIN_NODE,
+							STOP_EXPLAIN_NODE))
 			// 追问复用：还原上一轮的选表后直接规划，还原失败走完整流程（spec 6.5）
 			.addConditionalEdges(TURN_REUSE_NODE, edge_async(new TurnReuseDispatcher()),
 					Map.of(PLANNER_NODE, PLANNER_NODE, SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))
 			.addConditionalEdges(SCHEMA_RECALL_NODE, edge_async(new SchemaRecallDispatcher()),
-					Map.of(TABLE_RELATION_NODE, TABLE_RELATION_NODE, END, END))
+					Map.of(TABLE_RELATION_NODE, TABLE_RELATION_NODE, STOP_EXPLAIN_NODE, STOP_EXPLAIN_NODE, END, END))
 
 			.addConditionalEdges(TABLE_RELATION_NODE, edge_async(new TableRelationDispatcher()),
-					Map.of(FEASIBILITY_ASSESSMENT_NODE, FEASIBILITY_ASSESSMENT_NODE, END, END, TABLE_RELATION_NODE,
-							TABLE_RELATION_NODE)) // retry
+					Map.of(FEASIBILITY_ASSESSMENT_NODE, FEASIBILITY_ASSESSMENT_NODE, STOP_EXPLAIN_NODE,
+							STOP_EXPLAIN_NODE, TABLE_RELATION_NODE, TABLE_RELATION_NODE)) // retry
 			.addConditionalEdges(FEASIBILITY_ASSESSMENT_NODE, edge_async(new FeasibilityAssessmentDispatcher()),
 					Map.of(PLANNER_NODE, PLANNER_NODE, END, END))
 
@@ -273,8 +279,8 @@ public class DataAgentConfiguration implements DisposableBean {
 			// python nodes
 			.addEdge(PYTHON_GENERATE_NODE, PYTHON_EXECUTE_NODE)
 			.addConditionalEdges(PYTHON_EXECUTE_NODE, edge_async(new PythonExecutorDispatcher(codeExecutorProperties)),
-					Map.of(PYTHON_ANALYZE_NODE, PYTHON_ANALYZE_NODE, END, END, PYTHON_GENERATE_NODE,
-							PYTHON_GENERATE_NODE))
+					Map.of(PYTHON_ANALYZE_NODE, PYTHON_ANALYZE_NODE, STOP_EXPLAIN_NODE, STOP_EXPLAIN_NODE,
+							PYTHON_GENERATE_NODE, PYTHON_GENERATE_NODE))
 			.addEdge(PYTHON_ANALYZE_NODE, PLAN_EXECUTOR_NODE)
 			// The dispatcher at PlanExecutorNode will decide the next step
 			.addConditionalEdges(PLAN_EXECUTOR_NODE, edge_async(new PlanExecutorDispatcher()), Map.of(
@@ -285,7 +291,9 @@ public class DataAgentConfiguration implements DisposableBean {
 					REPORT_GENERATOR_NODE, REPORT_GENERATOR_NODE,
 					// If human review is enabled, go to human_feedback node
 					HUMAN_FEEDBACK_NODE, HUMAN_FEEDBACK_NODE,
-					// If max repair attempts are reached, end the process
+					// If max repair attempts are reached, explain why and end
+					STOP_EXPLAIN_NODE, STOP_EXPLAIN_NODE,
+					// Plan completed in nl2sql-only mode
 					END, END))
 			// Human feedback node routing
 			.addConditionalEdges(HUMAN_FEEDBACK_NODE, edge_async(new HumanFeedbackDispatcher()), Map.of(
@@ -298,9 +306,12 @@ public class DataAgentConfiguration implements DisposableBean {
 					// If human feedback data is null, go back to HumanFeedbackNode
 					HUMAN_FEEDBACK_NODE, HUMAN_FEEDBACK_NODE))
 			.addEdge(REPORT_GENERATOR_NODE, END)
+			// 走不下去时说明原因（spec 4.3）
+			.addEdge(STOP_EXPLAIN_NODE, END)
 			// sql generate and sql execute node
 			.addConditionalEdges(SQL_GENERATE_NODE, nodeBeanUtil.getEdgeBeanAsync(SqlGenerateDispatcher.class),
-					Map.of(SQL_GENERATE_NODE, SQL_GENERATE_NODE, END, END, SQL_GUARD_NODE, SQL_GUARD_NODE,
+					Map.of(SQL_GENERATE_NODE, SQL_GENERATE_NODE, STOP_EXPLAIN_NODE, STOP_EXPLAIN_NODE, SQL_GUARD_NODE,
+							SQL_GUARD_NODE,
 							// 追问复用的表不够：兜底走完整流程（spec 6.6）
 							SCHEMA_RECALL_NODE, SCHEMA_RECALL_NODE))
 			.addConditionalEdges(SQL_GUARD_NODE, edge_async(new SqlGuardDispatcher()),

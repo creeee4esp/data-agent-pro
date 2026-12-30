@@ -30,6 +30,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -53,6 +54,8 @@ public class TurnHistory {
 	static final int RESULT_ROWS_MAX_CHARS = 500;
 
 	static final int ANSWER_MAX_CHARS = 300;
+
+	static final int KNOWLEDGE_MAX_NAMES = 10;
 
 	/** 卡片的详细程度 */
 	public enum Detail {
@@ -166,6 +169,7 @@ public class TurnHistory {
 			text.append("（").append(String.join("；", notes)).append("）");
 		}
 
+		line(text, "知识", knowledge(entry.get(ArtifactKind.EVIDENCE, 0)));
 		JsonNode query = entry.get(ArtifactKind.QUERY, 0);
 		line(text, "理解", abbreviate(textOf(query, "understanding"), UNDERSTANDING_MAX_CHARS));
 		line(text, "口径", textOf(query, "resolvedQuery"));
@@ -256,6 +260,26 @@ public class TurnHistory {
 			});
 		}
 		return texts;
+	}
+
+	/** 这一轮用到的知识名称：去重，最多 KNOWLEDGE_MAX_NAMES 个，超出时写"等 N 条"（spec 4.1） */
+	static String knowledge(JsonNode evidence) {
+		if (evidence == null) {
+			return null;
+		}
+		LinkedHashSet<String> names = new LinkedHashSet<>();
+		evidence.path("items").forEach(item -> {
+			String name = item.path("name").asText("").trim();
+			if (!name.isEmpty()) {
+				names.add(name);
+			}
+		});
+		if (names.isEmpty()) {
+			return null;
+		}
+		List<String> shown = new ArrayList<>(names).subList(0, Math.min(KNOWLEDGE_MAX_NAMES, names.size()));
+		String text = String.join("；", shown);
+		return names.size() > shown.size() ? text + " 等 " + names.size() + " 条" : text;
 	}
 
 	/** 规划的整体思路；从旧聊天记忆迁移来的轮次只有一段 legacyText */

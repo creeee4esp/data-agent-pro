@@ -56,6 +56,15 @@ class SchemaRecallDispatcherTest {
 	}
 
 	@Test
+	void apply_emptyTableListWithStopReason_routesToStopExplain() throws Exception {
+		OverAllState state = new OverAllState();
+		state.updateState(Map.of(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, new ArrayList<>(), STOP_REASON,
+				Map.of("reason", "NO_RELEVANT_TABLE")));
+
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
+	}
+
+	@Test
 	void apply_missingTableDocuments_throwsException() {
 		OverAllState state = new OverAllState();
 

@@ -92,7 +92,7 @@ class ChatFeedbackIntegrationTest {
 				+ "content TEXT NOT NULL, message_type VARCHAR(50), metadata TEXT, create_time TIMESTAMP)");
 		jdbcTemplate.execute("CREATE TABLE chat_turn (id VARCHAR(36) PRIMARY KEY, session_id VARCHAR(36) NOT NULL, "
 				+ "turn_no INT NOT NULL, question TEXT NOT NULL, status VARCHAR(16) NOT NULL, thread_id VARCHAR(36), "
-				+ "trace_id VARCHAR(32), parent_turn_id VARCHAR(36), follow_up_type VARCHAR(16), "
+				+ "trace_id VARCHAR(32), parent_turn_id VARCHAR(36), follow_up_type VARCHAR(16), datasource_id INT, "
 				+ "create_time TIMESTAMP(3) NOT NULL, finish_time TIMESTAMP(3), "
 				+ "CONSTRAINT uk_chat_turn_session_no UNIQUE (session_id, turn_no))");
 		jdbcTemplate.execute(ChatTurnArtifactMapperIntegrationTest.CREATE_ARTIFACT_TABLE);

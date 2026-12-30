@@ -27,7 +27,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
@@ -68,21 +67,21 @@ class PythonExecutorDispatcherTest {
 	}
 
 	@Test
-	void apply_failedAtMaxRetry_routesToEnd() throws Exception {
+	void apply_failedAtMaxRetry_routesToStopExplain() throws Exception {
 		when(codeExecutorProperties.getPythonMaxTriesCount()).thenReturn(3);
 		OverAllState state = TestFixtures.createStateWith(Map.of(PYTHON_IS_SUCCESS, false, PYTHON_FALLBACK_MODE, false,
 				PYTHON_EXECUTE_NODE_OUTPUT, "RuntimeError", PYTHON_TRIES_COUNT, 3));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
-	void apply_failedAboveMaxRetry_routesToEnd() throws Exception {
+	void apply_failedAboveMaxRetry_routesToStopExplain() throws Exception {
 		when(codeExecutorProperties.getPythonMaxTriesCount()).thenReturn(3);
 		OverAllState state = TestFixtures.createStateWith(Map.of(PYTHON_IS_SUCCESS, false, PYTHON_FALLBACK_MODE, false,
 				PYTHON_EXECUTE_NODE_OUTPUT, "RuntimeError", PYTHON_TRIES_COUNT, 5));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 }

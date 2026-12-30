@@ -23,6 +23,7 @@ import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import org.springframework.ai.chat.model.ChatResponse;
 import reactor.core.publisher.Flux;
 
+import java.util.List;
 import java.util.function.Consumer;
 
 public interface Nl2SqlService {
@@ -31,8 +32,19 @@ public interface Nl2SqlService {
 
 	Flux<String> generateSql(SqlGenerationDTO sqlGenerationDTO);
 
+	/** 不带用户补充的选表，等同于 steering 为空 */
+	default Flux<ChatResponse> fineSelect(SchemaDTO schemaDTO, String query, String evidence,
+			String sqlGenerateSchemaMissingAdvice, DbConfigBO specificDbConfig, Consumer<SchemaDTO> dtoConsumer) {
+		return fineSelect(schemaDTO, query, evidence, sqlGenerateSchemaMissingAdvice, specificDbConfig, List.of(),
+				dtoConsumer);
+	}
+
+	/**
+	 * 选表。{@code userSteering} 是用户在运行中补充的提示，附在选表和补表的提示词末尾
+	 */
 	Flux<ChatResponse> fineSelect(SchemaDTO schemaDTO, String query, String evidence,
-			String sqlGenerateSchemaMissingAdvice, DbConfigBO specificDbConfig, Consumer<SchemaDTO> dtoConsumer);
+			String sqlGenerateSchemaMissingAdvice, DbConfigBO specificDbConfig, List<String> userSteering,
+			Consumer<SchemaDTO> dtoConsumer);
 
 	default String sqlTrim(String sql) {
 		return MarkdownParserUtil.extractRawText(sql).trim();

@@ -299,12 +299,14 @@ CREATE TABLE IF NOT EXISTS chat_turn (
   trace_id VARCHAR(32) DEFAULT NULL COMMENT '最终那段 Langfuse trace',
   parent_turn_id VARCHAR(36) DEFAULT NULL COMMENT '追问依赖的轮次',
   follow_up_type VARCHAR(16) DEFAULT NULL COMMENT 'NEW/REFINE/EXTEND/ABOUT_RESULT',
+  datasource_id INT DEFAULT NULL COMMENT '这一轮开始时智能体启用的数据源（逻辑关联）',
   create_time TIMESTAMP(3) NOT NULL COMMENT '创建时间',
   finish_time TIMESTAMP(3) DEFAULT NULL COMMENT '进入终态的时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_chat_turn_session_no (session_id, turn_no),
   INDEX idx_chat_turn_thread (thread_id),
   INDEX idx_chat_turn_status (status),
+  INDEX idx_chat_turn_datasource (datasource_id, status, finish_time),
   FOREIGN KEY (session_id) REFERENCES chat_session(id) ON DELETE CASCADE
 ) ENGINE = InnoDB COMMENT = '问答轮次';
 

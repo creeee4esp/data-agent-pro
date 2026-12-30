@@ -173,7 +173,8 @@ class NodeIoRegistryTest {
 	void schemaRecallDeclaresInnerKeysNotTheEnvelope() {
 		List<String> outputs = NodeIoRegistry.get(SCHEMA_RECALL_NODE).outputKeys();
 
-		assertEquals(List.of(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT), outputs);
+		assertEquals(List.of(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, STOP_REASON,
+				FINAL_ANSWER), outputs);
 	}
 
 	@Test

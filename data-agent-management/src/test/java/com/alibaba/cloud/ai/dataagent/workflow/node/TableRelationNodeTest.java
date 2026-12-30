@@ -116,9 +116,9 @@ class TableRelationNodeTest {
 		schemaResult.setForeignKeys(new ArrayList<>());
 
 		when(nl2SqlService.fineSelect(any(SchemaDTO.class), anyString(), anyString(), isNull(), any(DbConfigBO.class),
-				any()))
+				anyList(), any()))
 			.thenAnswer(invocation -> {
-				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(5);
+				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(6);
 				consumer.accept(schemaResult);
 				return Flux.just(ChatResponseUtil.createPureResponse("schema selected"));
 			});
@@ -168,7 +168,7 @@ class TableRelationNodeTest {
 		assertEquals("test_db", ((SchemaDTO) execution.finalResult().get(TABLE_RELATION_OUTPUT)).getName());
 		assertEquals(0, execution.finalResult().get(TABLE_RELATION_RETRY_COUNT));
 		verify(nl2SqlService).fineSelect(any(SchemaDTO.class), eq("查询"), eq("evidence"), isNull(),
-				any(DbConfigBO.class), any());
+				any(DbConfigBO.class), anyList(), any());
 	}
 
 	@Test
@@ -227,9 +227,9 @@ class TableRelationNodeTest {
 		schemaResult.setForeignKeys(new ArrayList<>());
 
 		when(nl2SqlService.fineSelect(any(SchemaDTO.class), anyString(), anyString(), isNull(), any(DbConfigBO.class),
-				any()))
+				anyList(), any()))
 			.thenAnswer(invocation -> {
-				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(5);
+				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(6);
 				consumer.accept(schemaResult);
 				return Flux.just(ChatResponseUtil.createPureResponse("done"));
 			});
@@ -266,9 +266,9 @@ class TableRelationNodeTest {
 		schemaResult.setForeignKeys(new ArrayList<>());
 
 		when(nl2SqlService.fineSelect(any(SchemaDTO.class), anyString(), anyString(), eq("add orders table"),
-				any(DbConfigBO.class), any()))
+				any(DbConfigBO.class), anyList(), any()))
 			.thenAnswer(invocation -> {
-				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(5);
+				java.util.function.Consumer<SchemaDTO> consumer = invocation.getArgument(6);
 				consumer.accept(schemaResult);
 				return Flux.just(ChatResponseUtil.createPureResponse("done"));
 			});
@@ -277,7 +277,7 @@ class TableRelationNodeTest {
 
 		assertEquals("test_db", ((SchemaDTO) execution.finalResult().get(TABLE_RELATION_OUTPUT)).getName());
 		verify(nl2SqlService).fineSelect(any(SchemaDTO.class), anyString(), anyString(), eq("add orders table"),
-				any(DbConfigBO.class), any());
+				any(DbConfigBO.class), anyList(), any());
 	}
 
 }

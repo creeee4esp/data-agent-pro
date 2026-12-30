@@ -53,9 +53,9 @@ public class PlanExecutorDispatcher implements EdgeAction {
 			int repairCount = StateUtil.getObjectValue(state, PLAN_REPAIR_COUNT, Integer.class, 0);
 
 			if (repairCount > MAX_REPAIR_ATTEMPTS) {
-				log.error("Plan repair attempts exceeded the limit of {}. Terminating execution.", MAX_REPAIR_ATTEMPTS);
-				// The node is responsible for setting the final error message.
-				return END;
+				log.error("Plan repair attempts exceeded the limit of {}. Explaining the stop.", MAX_REPAIR_ATTEMPTS);
+				// 由模型说明原因（spec 4.3）；原因从 PLAN_VALIDATION_ERROR 推断
+				return STOP_EXPLAIN_NODE;
 			}
 
 			log.warn("Plan validation failed. Routing back to PlannerNode for repair. Attempt count from state: {}.",

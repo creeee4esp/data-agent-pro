@@ -42,6 +42,7 @@ import reactor.core.publisher.Sinks;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -79,7 +80,8 @@ public class EvidenceRecallNode implements NodeAction {
 
 		// 构建查询重写提示
 		// 不需要扩展为多个子查询，因为此时LLM不能理解不同公司的个性化业务知识，比如 PV,KMV等专业名词，扩展反而引入噪音。
-		String prompt = PromptHelper.buildEvidenceQueryRewritePrompt(multiTurn, question);
+		String prompt = PromptHelper.appendSteering(PromptHelper.buildEvidenceQueryRewritePrompt(multiTurn, question),
+				StateUtil.getSteeringTexts(state));
 		log.debug("Built evidence-query-rewrite prompt as follows \n {} \n", prompt);
 
 		// 调用LLM进行查询重写
@@ -111,7 +113,7 @@ public class EvidenceRecallNode implements NodeAction {
 			if (null == standaloneQuery || standaloneQuery.isEmpty()) {
 				log.debug("No standalone query from LLM output");
 				sink.tryEmitNext("未能进行查询重写！\n");
-				return Map.of(EVIDENCE, "无");
+				return Map.of(EVIDENCE, "无", EVIDENCE_ITEMS, List.of());
 			}
 
 			// 输出重写后的查询
@@ -126,27 +128,82 @@ public class EvidenceRecallNode implements NodeAction {
 			if (retrievalResult.allDocuments().isEmpty()) {
 				log.debug("No evidence documents found for agent: {} with query: {}", agentId, standaloneQuery);
 				sink.tryEmitNext("未找到证据！\n");
-				return Map.of(EVIDENCE, "无");
+				return Map.of(EVIDENCE, "无", EVIDENCE_ITEMS, List.of());
 			}
 
-			// 构建证据内容
+			// 构建证据内容；顺带记下智能体知识的标题，供知识记录使用
+			Map<Integer, String> agentKnowledgeTitles = new HashMap<>();
 			String evidence = buildFormattedEvidenceContent(retrievalResult.businessTermDocuments(),
-					retrievalResult.agentKnowledgeDocuments());
+					retrievalResult.agentKnowledgeDocuments(), agentKnowledgeTitles);
 			log.debug("Evidence content built as follows \n {} \n", evidence);
 			// 输出证据内容
 			outputEvidenceContent(retrievalResult.allDocuments(), sink);
 
 			// 返回结果
-			return Map.of(EVIDENCE, evidence);
+			return Map.of(EVIDENCE, evidence, EVIDENCE_ITEMS, evidenceItems(retrievalResult.businessTermDocuments(),
+					retrievalResult.agentKnowledgeDocuments(), agentKnowledgeTitles));
 		}
 		catch (Exception e) {
 			log.error("Error occurred while getting evidences", e);
 			sink.tryEmitError(e);
-			return Map.of(EVIDENCE, "");
+			return Map.of(EVIDENCE, "", EVIDENCE_ITEMS, List.of());
 		}
 		finally {
 			sink.tryEmitComplete();
 		}
+	}
+
+	/**
+	 * 这一轮用到的知识，只存能找回知识的标识（spec 4.1）：业务知识 {kind, id, name}，智能体知识 {kind, type, id, name,
+	 * chunkId}。缺 id 的文档跳过。
+	 */
+	static List<Map<String, Object>> evidenceItems(List<Document> businessTermDocuments,
+			List<Document> agentKnowledgeDocuments, Map<Integer, String> agentKnowledgeTitles) {
+		List<Map<String, Object>> items = new ArrayList<>();
+		for (Document doc : businessTermDocuments) {
+			Object id = doc.getMetadata().get(DocumentMetadataConstant.DB_BUSINESS_TERM_ID);
+			Long termId = id instanceof Number number ? Long.valueOf(number.longValue())
+					: id != null && id.toString().matches("\\d+") ? Long.valueOf(id.toString()) : null;
+			if (termId == null) {
+				continue;
+			}
+			Map<String, Object> item = new LinkedHashMap<>();
+			item.put("kind", DocumentMetadataConstant.BUSINESS_TERM);
+			item.put("id", termId);
+			item.put("name", businessTermName(doc.getText()));
+			items.add(item);
+		}
+		for (Document doc : agentKnowledgeDocuments) {
+			Map<String, Object> metadata = doc.getMetadata();
+			Object id = metadata.get(DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID);
+			if (!(id instanceof Number number)) {
+				continue;
+			}
+			String type = (String) metadata.get(DocumentMetadataConstant.CONCRETE_AGENT_KNOWLEDGE_TYPE);
+			Map<String, Object> item = new LinkedHashMap<>();
+			item.put("kind", DocumentMetadataConstant.AGENT_KNOWLEDGE);
+			item.put("type", type);
+			item.put("id", number.intValue());
+			item.put("name", agentKnowledgeTitles.getOrDefault(number.intValue(), ""));
+			if (!KnowledgeType.FAQ.getCode().equals(type) && !KnowledgeType.QA.getCode().equals(type)) {
+				// 文档召回的是父块；没有父子分块的旧数据用文档 id
+				Object parentId = metadata.get(DocumentMetadataConstant.PARENT_ID);
+				item.put("chunkId", parentId != null ? parentId.toString() : doc.getId());
+			}
+			items.add(item);
+		}
+		return items;
+	}
+
+	/** 业务知识文档的正文是 "业务名词: X, 说明: …, 同义词: …"（DocumentConverterUtil），取出 X */
+	static String businessTermName(String text) {
+		if (text == null) {
+			return "";
+		}
+		String prefix = "业务名词: ";
+		int start = text.startsWith(prefix) ? prefix.length() : 0;
+		int end = text.indexOf(", 说明: ", start);
+		return (end > start ? text.substring(start, end) : text.substring(start)).strip();
 	}
 
 	private void outputRewrittenQuery(String standaloneQuery, Sinks.Many<String> sink) {
@@ -201,12 +258,12 @@ public class EvidenceRecallNode implements NodeAction {
 	// 1. [来源: 2025Q3报告-销售数据.md] ...华东地区的增长主要来自于核心用户...
 	// 2. [来源: 客服FAQ] Q: 退款怎么算? A: 只统计已入库退货...
 	private String buildFormattedEvidenceContent(List<Document> businessTermDocuments,
-			List<Document> agentKnowledgeDocuments) {
+			List<Document> agentKnowledgeDocuments, Map<Integer, String> agentKnowledgeTitles) {
 		// 构建业务知识内容
 		String businessKnowledgeContent = buildBusinessKnowledgeContent(businessTermDocuments);
 
 		// 构建智能体知识内容
-		String agentKnowledgeContent = buildAgentKnowledgeContent(agentKnowledgeDocuments);
+		String agentKnowledgeContent = buildAgentKnowledgeContent(agentKnowledgeDocuments, agentKnowledgeTitles);
 
 		// 使用PromptHelper的模板方法进行渲染
 		String businessPrompt = PromptHelper.buildBusinessKnowledgePrompt(businessKnowledgeContent);
@@ -236,7 +293,7 @@ public class EvidenceRecallNode implements NodeAction {
 		return result.toString();
 	}
 
-	private String buildAgentKnowledgeContent(List<Document> agentKnowledgeDocuments) {
+	private String buildAgentKnowledgeContent(List<Document> agentKnowledgeDocuments, Map<Integer, String> titles) {
 		if (agentKnowledgeDocuments.isEmpty()) {
 			return "";
 		}
@@ -250,10 +307,10 @@ public class EvidenceRecallNode implements NodeAction {
 
 			// 根据知识类型调用不同的处理方法
 			if (KnowledgeType.FAQ.getCode().equals(knowledgeType) || KnowledgeType.QA.getCode().equals(knowledgeType)) {
-				processFaqOrQaKnowledge(doc, i, result);
+				processFaqOrQaKnowledge(doc, i, result, titles);
 			}
 			else {
-				processDocumentKnowledge(doc, i, result);
+				processDocumentKnowledge(doc, i, result, titles);
 			}
 		}
 
@@ -263,7 +320,7 @@ public class EvidenceRecallNode implements NodeAction {
 	/**
 	 * 处理FAQ或QA类型的知识
 	 */
-	private void processFaqOrQaKnowledge(Document doc, int index, StringBuilder result) {
+	private void processFaqOrQaKnowledge(Document doc, int index, StringBuilder result, Map<Integer, String> titles) {
 		Map<String, Object> metadata = doc.getMetadata();
 		String content = doc.getText();
 		Integer knowledgeId = ((Number) metadata.get(DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID)).intValue();
@@ -276,6 +333,7 @@ public class EvidenceRecallNode implements NodeAction {
 				AgentKnowledge knowledge = agentKnowledgeMapper.selectById(knowledgeId);
 				if (knowledge != null) {
 					String title = knowledge.getTitle();
+					titles.put(knowledgeId, title);
 					// 格式：[来源: xxx] Q: xxx A: xxx
 					result.append(index + 1).append(". [来源: ");
 					result.append(title.isEmpty() ? "知识库" : title);
@@ -303,7 +361,7 @@ public class EvidenceRecallNode implements NodeAction {
 	/**
 	 * 处理DOCUMENT类型的知识
 	 */
-	private void processDocumentKnowledge(Document doc, int index, StringBuilder result) {
+	private void processDocumentKnowledge(Document doc, int index, StringBuilder result, Map<Integer, String> titles) {
 		Map<String, Object> metadata = doc.getMetadata();
 		String content = doc.getText();
 		Integer knowledgeId = ((Number) metadata.get(DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID)).intValue();
@@ -318,6 +376,7 @@ public class EvidenceRecallNode implements NodeAction {
 				AgentKnowledge knowledge = agentKnowledgeMapper.selectById(knowledgeId);
 				if (knowledge != null) {
 					title = knowledge.getTitle();
+					titles.put(knowledgeId, title);
 					sourceFilename = knowledge.getSourceFilename();
 
 					log.debug("Successfully processed {} knowledge with title: {}, source file: {}", knowledgeType,

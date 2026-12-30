@@ -23,6 +23,8 @@ import org.springframework.ai.document.Document;
 
 import java.util.List;
 
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_EXPLAIN_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.STOP_REASON;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.TABLE_RELATION_NODE;
 import static com.alibaba.cloud.ai.graph.StateGraph.END;
@@ -35,6 +37,11 @@ public class SchemaRecallDispatcher implements EdgeAction {
 		List<Document> tableDocuments = StateUtil.getDocumentList(state, TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT);
 		if (tableDocuments != null && !tableDocuments.isEmpty())
 			return TABLE_RELATION_NODE;
+		// 数据源已初始化、只是没找到相关的表：由模型说明原因；没有数据源或没初始化：固定提示已写好，直接结束
+		if (state.value(STOP_REASON).isPresent()) {
+			log.info("No relevant table documents found, explaining the stop");
+			return STOP_EXPLAIN_NODE;
+		}
 		log.info("No table documents found, ending conversation");
 		return END;
 	}

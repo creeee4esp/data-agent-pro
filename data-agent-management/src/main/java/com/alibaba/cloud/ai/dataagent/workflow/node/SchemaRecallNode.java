@@ -20,6 +20,7 @@ import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.LinkedSchema;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinkRequest;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.SchemaLinker;
+import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.graph.GraphResponse;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
@@ -35,6 +36,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +60,12 @@ public class SchemaRecallNode implements NodeAction {
 	private final SchemaLinker schemaLinker;
 
 	private final AgentDatasourceMapper agentDatasourceMapper;
+
+	private final AgentVectorStoreService vectorStoreService;
+
+	public static final String NO_DATASOURCE_ANSWER = "这个智能体还没有激活的数据源，请先在数据源管理中配置并激活数据源。";
+
+	public static final String NOT_INITIALIZED_ANSWER = "数据源还没有初始化，请先在数据源管理中初始化数据源。如果更换过嵌入模型，也需要重新初始化。";
 
 	@Override
 	public Map<String, Object> apply(OverAllState state) throws Exception {
@@ -92,7 +100,8 @@ public class SchemaRecallNode implements NodeAction {
 			Flux<GraphResponse<StreamingOutput>> generator = FluxUtil
 				.createStreamingGeneratorWithMessages(this.getClass(), state, currentState -> {
 					return Map.of(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, Collections.emptyList(),
-							COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, Collections.emptyList());
+							COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, Collections.emptyList(), FINAL_ANSWER,
+							NO_DATASOURCE_ANSWER);
 				}, displayFlux);
 
 			return Map.of(SCHEMA_RECALL_NODE_OUTPUT, generator);
@@ -103,6 +112,7 @@ public class SchemaRecallNode implements NodeAction {
 			.datasourceId(datasourceId)
 			.agentId(agentId)
 			.canonicalQuery(input)
+			.steering(StateUtil.getSteeringTexts(state))
 			.build();
 		LinkedSchema linked = schemaLinker.link(linkRequest);
 		List<Document> tableDocuments = linked.getTableDocuments();
@@ -110,36 +120,50 @@ public class SchemaRecallNode implements NodeAction {
 		List<Document> columnDocuments = linked.getColumnDocuments();
 		log.info("At this SchemaRecallNode, Recall tables are: {}", recalledTableNames);
 
-		String failMessage = """
-				\n 未检索到相关数据表
-
-				这可能是因为：
-				1. 数据源尚未初始化。
-				2. 您的提问与当前数据库中的表结构无关。
-				3. 请尝试点击“初始化数据源”或换一个与业务相关的问题。
-				4. 如果你用A嵌入模型初始化数据源，却更换为B嵌入模型，请重新初始化数据源
-				流程已终止。
-				""";
+		// 没召回到表：分清是数据源没初始化（固定提示），还是这次没找到相关的表（由模型说明原因，spec 4.3）
+		Map<String, Object> result = new HashMap<>();
+		result.put(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, tableDocuments);
+		result.put(COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, columnDocuments);
+		String failMessage = null;
+		if (tableDocuments.isEmpty()) {
+			if (initialized(datasourceId)) {
+				failMessage = "\n未检索到和问题相关的数据表。\n";
+				result.put(STOP_REASON, StopReasons.of(SCHEMA_RECALL_NODE, StopReasons.NO_RELEVANT_TABLE, input));
+			}
+			else {
+				failMessage = "\n" + NOT_INITIALIZED_ANSWER + "\n流程已终止。\n";
+				result.put(FINAL_ANSWER, NOT_INITIALIZED_ANSWER);
+			}
+		}
+		String emptyMessage = failMessage;
 
 		Flux<ChatResponse> displayFlux = Flux.create(emitter -> {
 			emitter.next(ChatResponseUtil.createResponse("开始初步召回Schema信息..."));
 			emitter.next(ChatResponseUtil.createResponse(
 					"初步表信息召回完成，数量: " + tableDocuments.size() + "，表名: " + String.join(", ", recalledTableNames)));
-			if (tableDocuments.isEmpty()) {
-				emitter.next(ChatResponseUtil.createResponse(failMessage));
+			if (emptyMessage != null) {
+				emitter.next(ChatResponseUtil.createResponse(emptyMessage));
 			}
 			emitter.next(ChatResponseUtil.createResponse("初步Schema信息召回完成."));
 			emitter.complete();
 		});
 
 		Flux<GraphResponse<StreamingOutput>> generator = FluxUtil.createStreamingGeneratorWithMessages(this.getClass(),
-				state, currentState -> {
-					return Map.of(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT, tableDocuments,
-							COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT, columnDocuments);
-				}, displayFlux);
+				state, currentState -> result, displayFlux);
 
 		// Return the processing result
 		return Map.of(SCHEMA_RECALL_NODE_OUTPUT, generator);
+	}
+
+	/** 向量库里有这个数据源的表文档，说明初始化过。查询出错时按已初始化处理，交给模型说明 */
+	private boolean initialized(Integer datasourceId) {
+		try {
+			return vectorStoreService.hasSchemaDocuments(datasourceId.toString());
+		}
+		catch (RuntimeException e) {
+			log.warn("Failed to check whether datasource {} is initialized", datasourceId, e);
+			return true;
+		}
 	}
 
 }

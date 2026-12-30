@@ -22,7 +22,6 @@ import com.alibaba.cloud.ai.dataagent.properties.CodeExecutorProperties;
 import lombok.extern.slf4j.Slf4j;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 
 /**
  * @author vlsmb
@@ -52,8 +51,8 @@ public class PythonExecutorDispatcher implements EdgeAction {
 			log.error("Python Executor Node Error: {}", message);
 			int tries = StateUtil.getObjectValue(state, PYTHON_TRIES_COUNT, Integer.class, 0);
 			if (tries >= codeExecutorProperties.getPythonMaxTriesCount()) {
-				log.error("Python执行失败且已超过最大重试次数（已尝试次数：{}），流程终止", tries);
-				return END;
+				log.error("Python执行失败且已超过最大重试次数（已尝试次数：{}），说明原因后结束", tries);
+				return STOP_EXPLAIN_NODE;
 			}
 			else {
 				// Regenerate code for testing

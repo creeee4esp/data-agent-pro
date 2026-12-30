@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.EVIDENCE_RECALL_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.FEASIBILITY_ASSESSMENT_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.PLANNER_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.PYTHON_ANALYZE_NODE;
@@ -31,6 +32,7 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.QUERY_ENHANCE_NOD
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.REPORT_GENERATOR_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SEMANTIC_CONSISTENCY_NODE;
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE;
+import static com.alibaba.cloud.ai.dataagent.constant.Constant.TABLE_RELATION_NODE;
 
 /**
  * 回退相关的节点信息：哪些节点会读用户提示（可以作为回退目标）、给人看的名字、给路由看的职责说明。
@@ -38,9 +40,10 @@ import static com.alibaba.cloud.ai.dataagent.constant.Constant.SQL_GENERATE_NODE
 public final class NodeNames {
 
 	/** 会读 USER_STEERING 的节点。不读提示的节点回到那里重跑，结果不会因为提示而变化，所以不作为回退目标。 */
-	public static final Set<String> STEERABLE = Collections.unmodifiableSet(new HashSet<>(
-			Arrays.asList(QUERY_ENHANCE_NODE, FEASIBILITY_ASSESSMENT_NODE, PLANNER_NODE, SQL_GENERATE_NODE,
-					SEMANTIC_CONSISTENCY_NODE, PYTHON_GENERATE_NODE, PYTHON_ANALYZE_NODE, REPORT_GENERATOR_NODE)));
+	public static final Set<String> STEERABLE = Collections
+		.unmodifiableSet(new HashSet<>(Arrays.asList(EVIDENCE_RECALL_NODE, QUERY_ENHANCE_NODE, TABLE_RELATION_NODE,
+				FEASIBILITY_ASSESSMENT_NODE, PLANNER_NODE, SQL_GENERATE_NODE, SEMANTIC_CONSISTENCY_NODE,
+				PYTHON_GENERATE_NODE, PYTHON_ANALYZE_NODE, REPORT_GENERATOR_NODE)));
 
 	/** 每个计划步骤都会跑一次的节点：同一节点按计划步骤区分 */
 	public static final Set<String> PER_PLAN_STEP = Collections.unmodifiableSet(new HashSet<>(
@@ -51,7 +54,9 @@ public final class NodeNames {
 	private static final Map<String, String> RESPONSIBILITIES = new HashMap<>();
 
 	static {
+		LABELS.put(EVIDENCE_RECALL_NODE, "查找业务知识");
 		LABELS.put(QUERY_ENHANCE_NODE, "理解问题");
+		LABELS.put(TABLE_RELATION_NODE, "选择数据表");
 		LABELS.put(FEASIBILITY_ASSESSMENT_NODE, "可行性评估");
 		LABELS.put(PLANNER_NODE, "制定计划");
 		LABELS.put(SQL_GENERATE_NODE, "生成 SQL");
@@ -60,6 +65,9 @@ public final class NodeNames {
 		LABELS.put(PYTHON_ANALYZE_NODE, "分析代码运行结果");
 		LABELS.put(REPORT_GENERATOR_NODE, "生成报告");
 
+		RESPONSIBILITIES.put(EVIDENCE_RECALL_NODE,
+				"按用户问题查找业务知识和智能体知识（指标口径、名词解释、问答）。用户补充了新的业务名词、要求按某条知识的口径、或者之前找到的知识不对时从这里重来");
+		RESPONSIBILITIES.put(TABLE_RELATION_NODE, "从召回的候选表里选出这次要用的表和列。用户指定或排除某张表、说明某列的含义、指出该用哪张表时从这里重来");
 		RESPONSIBILITIES.put(QUERY_ENHANCE_NODE,
 				"把用户问题改写成规范化问题和扩展问题。它决定了后续选哪些表、计划怎么定、指标口径怎么理解；改口径、改时间范围、换数据对象、换表都要从这里重来");
 		RESPONSIBILITIES.put(FEASIBILITY_ASSESSMENT_NODE, "根据规范化问题和召回的表判断这是不是可以用数据回答的分析需求");

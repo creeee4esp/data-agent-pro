@@ -486,7 +486,7 @@ public class GraphServiceImpl implements GraphService {
 		RewindCandidate target = choice.getCandidate();
 
 		List<Map<String, Object>> steering = steer == null ? null
-				: appendSteering(latestState.get(USER_STEERING), steer, run.getInterruptedNode());
+				: appendSteering(latestState.get(USER_STEERING), steer, run.getInterruptedNode(), target.getNodeId());
 		if (steer != null) {
 			Object turnId = latestState.get(TURN_ID);
 			turnService.recordSteering(turnId == null ? null : turnId.toString(), steering);
@@ -599,8 +599,12 @@ public class GraphServiceImpl implements GraphService {
 		return texts;
 	}
 
-	/** 在已有提示后面追加一条。旧值来自 checkpoint，只读取 List<Map> 形式的条目。 */
-	private static List<Map<String, Object>> appendSteering(Object existing, String text, String atNode) {
+	/**
+	 * 在已有提示后面追加一条。旧值来自 checkpoint，只读取 List<Map> 形式的条目。{@code rewoundTo}
+	 * 是回退路由选中的重做起点，后台整理知识时用来判断这条补充改变了什么
+	 */
+	private static List<Map<String, Object>> appendSteering(Object existing, String text, String atNode,
+			String rewoundTo) {
 		List<Map<String, Object>> steering = new ArrayList<>();
 		if (existing instanceof List) {
 			for (Object item : (List<?>) existing) {
@@ -613,6 +617,9 @@ public class GraphServiceImpl implements GraphService {
 		entry.put("seq", steering.size() + 1);
 		entry.put("text", text);
 		entry.put("atNode", atNode);
+		if (rewoundTo != null) {
+			entry.put("rewoundTo", rewoundTo);
+		}
 		entry.put("time", Instant.now().toString());
 		steering.add(entry);
 		return steering;

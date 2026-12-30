@@ -87,7 +87,7 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 	}
 
 	private Flux<ChatResponse> fineSelect(SchemaDTO schemaDTO, String sqlGenerateSchemaMissingAdvice,
-			Consumer<Set<String>> resultConsumer) {
+			List<String> userSteering, Consumer<Set<String>> resultConsumer) {
 		log.debug("Fine selecting tables based on advice: {}", sqlGenerateSchemaMissingAdvice);
 		String schemaInfo = buildMixMacSqlDbPrompt(schemaDTO, true);
 		String prompt = """
@@ -118,6 +118,7 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 				# 输出
 				只输出 JSON 字符串数组，例如 ["a","b"]；不要输出 Markdown、解释或其他内容。
 				""".formatted(sqlGenerateSchemaMissingAdvice, schemaInfo);
+		prompt = PromptHelper.appendSteering(prompt, userSteering);
 		log.debug("Built table selection with advice prompt as follows \n {} \n", prompt);
 		StringBuilder sb = new StringBuilder();
 		return llmService.callUser(prompt).doOnNext(r -> {
@@ -151,11 +152,12 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 
 	@Override
 	public Flux<ChatResponse> fineSelect(SchemaDTO schemaDTO, String query, String evidence,
-			String sqlGenerateSchemaMissingAdvice, DbConfigBO specificDbConfig, Consumer<SchemaDTO> dtoConsumer) {
+			String sqlGenerateSchemaMissingAdvice, DbConfigBO specificDbConfig, List<String> userSteering,
+			Consumer<SchemaDTO> dtoConsumer) {
 		log.debug("Fine selecting schema for query: {} with evidences and specificDbConfig: {}", query,
 				specificDbConfig != null ? specificDbConfig.getUrl() : "default");
 
-		String prompt = buildMixSelectorPrompt(evidence, query, schemaDTO);
+		String prompt = PromptHelper.appendSteering(buildMixSelectorPrompt(evidence, query, schemaDTO), userSteering);
 		log.debug("Built schema fine selection prompt as follows \n {} \n", prompt);
 
 		Set<String> selectedTables = new HashSet<>();
@@ -164,7 +166,8 @@ public class Nl2SqlServiceImpl implements Nl2SqlService {
 			Flux<ChatResponse> nextFlux;
 			if (sqlGenerateSchemaMissingAdvice != null) {
 				log.debug("Adding tables from schema missing advice");
-				nextFlux = this.fineSelect(schemaDTO, sqlGenerateSchemaMissingAdvice, selectedTables::addAll);
+				nextFlux = this.fineSelect(schemaDTO, sqlGenerateSchemaMissingAdvice, userSteering,
+						selectedTables::addAll);
 			}
 			else {
 				nextFlux = Flux.empty();

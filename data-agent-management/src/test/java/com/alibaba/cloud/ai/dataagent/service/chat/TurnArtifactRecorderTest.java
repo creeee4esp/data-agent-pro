@@ -377,4 +377,81 @@ class TurnArtifactRecorderTest {
 		assertEquals("trade_order 有支付金额，pay_refund 有退款金额", saved(ArtifactKind.SCHEMA, 0).get("reason"));
 	}
 
+	@Test
+	void evidenceRecall_recordsKnowledgeIdentifiers() {
+		List<Map<String, Object>> items = List.of(Map.of("kind", "businessTerm", "id", 12L, "name", "GMV"));
+
+		recorder.after(EVIDENCE_RECALL_NODE, state(EVIDENCE_ITEMS, items), CONFIG, 0L);
+
+		assertEquals(items, saved(ArtifactKind.EVIDENCE, 0).get("items"));
+	}
+
+	@Test
+	void evidenceRecallWithoutKnowledge_recordsNothing() {
+		recorder.after(EVIDENCE_RECALL_NODE, state(EVIDENCE_ITEMS, List.of()), CONFIG, 0L);
+
+		verifyNoInteractions(artifactService);
+	}
+
+	@Test
+	void report_recordsTheConclusionAsAnswer() {
+		String report = "$$$markdown-report## 结论\n2025 年 11 月华东 GMV 为 **567.89 万元**。\n环比增长 5%。\n\n## 明细\n| a |\n$$$/markdown-report";
+
+		recorder.after(REPORT_GENERATOR_NODE, state(RESULT, report), CONFIG, 0L);
+
+		assertEquals("2025 年 11 月华东 GMV 为 567.89 万元。 环比增长 5%。", saved(ArtifactKind.ANSWER, 0).get("text"));
+	}
+
+	@Test
+	void conclusionFallsBackToTheFirstParagraph() {
+		String report = "# 报告\n\n```echarts\n{}\n```\n| a | b |\n第一段结果。\n\n第二段。";
+
+		assertEquals("第一段结果。", TurnArtifactRecorder.conclusionOf(report));
+		assertEquals(null, TurnArtifactRecorder.conclusionOf("  "));
+	}
+
+	@Test
+	void stopExplainAndSchemaRecall_recordTheirAnswer() {
+		recorder.after(STOP_EXPLAIN_NODE, state(FINAL_ANSWER, "KMV 指什么？", STOP_REASON,
+				Map.of("node", SCHEMA_RECALL_NODE, "reason", "NO_RELEVANT_TABLE")), CONFIG, 0L);
+
+		Map<String, Object> answer = saved(ArtifactKind.ANSWER, 0);
+		assertEquals("KMV 指什么？", answer.get("text"));
+		assertEquals("NO_RELEVANT_TABLE", answer.get("stopReason"));
+	}
+
+	@Test
+	void answersCarryWhyNothingWasQueried() {
+		assertEquals("CHAT", TurnArtifactRecorder.stopReason(INTENT_RECOGNITION_NODE, Map.of(), "你好"));
+		assertEquals("NEED_CLARIFICATION", TurnArtifactRecorder.stopReason(FEASIBILITY_ASSESSMENT_NODE,
+				Map.of(FEASIBILITY_ASSESSMENT_NODE_OUTPUT, Map.of("requirementType", "NEED_CLARIFICATION")), "?"));
+		assertEquals("DATASOURCE_NOT_INITIALIZED", TurnArtifactRecorder.stopReason(SCHEMA_RECALL_NODE, Map.of(),
+				com.alibaba.cloud.ai.dataagent.workflow.node.SchemaRecallNode.NOT_INITIALIZED_ANSWER));
+		assertEquals(null, TurnArtifactRecorder.stopReason(REPORT_GENERATOR_NODE, Map.of(), "x"));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void failedSqlAttemptsAreKeptPerStep_latestThree() {
+		for (int i = 1; i <= 4; i++) {
+			recorder
+				.after(SEMANTIC_CONSISTENCY_NODE,
+						state(PLAN_CURRENT_STEP, 2, SQL_GENERATE_OUTPUT, "SELECT " + i, SQL_REGENERATE_REASON,
+								com.alibaba.cloud.ai.dataagent.dto.datasource.SqlRetryDto.semantic("应取月报口径")),
+						CONFIG, 0L);
+		}
+		recorder.after(SQL_GUARD_NODE, state(PLAN_CURRENT_STEP, 2, SQL_GENERATE_OUTPUT, "SELECT 5",
+				SQL_REGENERATE_REASON, com.alibaba.cloud.ai.dataagent.dto.datasource.SqlRetryDto.empty()), CONFIG, 0L);
+
+		ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+		verify(artifactService, org.mockito.Mockito.times(4)).save(eq("turn-1"), eq(ArtifactKind.ATTEMPT), eq(2),
+				payload.capture());
+		List<Map<String, Object>> attempts = (List<Map<String, Object>>) ((Map<String, Object>) payload.getValue())
+			.get("attempts");
+		assertEquals(3, attempts.size());
+		assertEquals("SELECT 2", attempts.get(0).get("sql"));
+		assertEquals("SEMANTIC", attempts.get(2).get("kind"));
+		assertEquals("应取月报口径", attempts.get(2).get("reason"));
+	}
+
 }

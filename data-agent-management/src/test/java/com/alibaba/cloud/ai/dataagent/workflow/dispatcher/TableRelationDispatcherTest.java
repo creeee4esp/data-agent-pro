@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static com.alibaba.cloud.ai.dataagent.constant.Constant.*;
-import static com.alibaba.cloud.ai.graph.StateGraph.END;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class TableRelationDispatcherTest {
@@ -52,27 +51,27 @@ class TableRelationDispatcherTest {
 	}
 
 	@Test
-	void apply_retryableError_atMaxRetry_routesToEnd() throws Exception {
+	void apply_retryableError_atMaxRetry_routesToStopExplain() throws Exception {
 		OverAllState state = TestFixtures.createStateWith(Map.of(TABLE_RELATION_EXCEPTION_OUTPUT,
 				"RETRYABLE: connection timeout", TABLE_RELATION_RETRY_COUNT, 3));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
-	void apply_nonRetryableError_routesToEnd() throws Exception {
+	void apply_nonRetryableError_routesToStopExplain() throws Exception {
 		OverAllState state = TestFixtures.createStateWith(
 				Map.of(TABLE_RELATION_EXCEPTION_OUTPUT, "FATAL: schema not found", TABLE_RELATION_RETRY_COUNT, 0));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
-	void apply_noErrorNoOutput_routesToEnd() throws Exception {
+	void apply_noErrorNoOutput_routesToStopExplain() throws Exception {
 		OverAllState state = TestFixtures
 			.createStateWith(Map.of(TABLE_RELATION_EXCEPTION_OUTPUT, "", TABLE_RELATION_RETRY_COUNT, 0));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 }

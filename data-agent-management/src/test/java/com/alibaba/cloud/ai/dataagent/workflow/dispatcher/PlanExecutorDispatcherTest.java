@@ -65,10 +65,10 @@ class PlanExecutorDispatcherTest {
 	}
 
 	@Test
-	void apply_validationFailed_exceedsMaxRepair_routesToEnd() {
+	void apply_validationFailed_exceedsMaxRepair_routesToStopExplain() {
 		OverAllState state = TestFixtures.createStateWith(Map.of(PLAN_VALIDATION_STATUS, false, PLAN_REPAIR_COUNT, 3));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test

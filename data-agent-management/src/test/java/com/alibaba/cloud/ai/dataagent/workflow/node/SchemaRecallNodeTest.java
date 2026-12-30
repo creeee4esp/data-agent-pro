@@ -32,6 +32,7 @@ import com.alibaba.cloud.ai.dataagent.dto.prompt.QueryEnhanceOutputDTO;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaService;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.LegacySchemaLinker;
+import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.support.GraphNodeTestSupport.NodeExecution;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
@@ -51,11 +52,15 @@ class SchemaRecallNodeTest {
 	@Mock
 	private AgentDatasourceMapper agentDatasourceMapper;
 
+	@Mock
+	private AgentVectorStoreService vectorStoreService;
+
 	private SchemaRecallNode schemaRecallNode;
 
 	@BeforeEach
 	void setUp() {
-		schemaRecallNode = new SchemaRecallNode(new LegacySchemaLinker(schemaService), agentDatasourceMapper);
+		schemaRecallNode = new SchemaRecallNode(new LegacySchemaLinker(schemaService), agentDatasourceMapper,
+				vectorStoreService);
 	}
 
 	private OverAllState createTestState() {
@@ -107,6 +112,7 @@ class SchemaRecallNodeTest {
 		assertEquals(Collections.emptyList(), execution.finalResult().get(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT));
 		assertEquals(Collections.emptyList(), execution.finalResult().get(COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT));
 		assertTrue(execution.streamedText().contains("该智能体没有激活的数据源"));
+		assertEquals(SchemaRecallNode.NO_DATASOURCE_ANSWER, execution.finalResult().get(FINAL_ANSWER));
 	}
 
 	@Test
@@ -118,11 +124,34 @@ class SchemaRecallNodeTest {
 		when(schemaService.getTableDocumentsByDatasource(eq(200), anyString())).thenReturn(Collections.emptyList());
 		when(schemaService.getColumnDocumentsByTableName(eq(200), anyList())).thenReturn(Collections.emptyList());
 
+		when(vectorStoreService.hasSchemaDocuments("200")).thenReturn(true);
+
 		NodeExecution execution = execute(schemaRecallNode.apply(state), SCHEMA_RECALL_NODE_OUTPUT);
 
 		assertEquals(Collections.emptyList(), execution.finalResult().get(TABLE_DOCUMENTS_FOR_SCHEMA_OUTPUT));
 		assertEquals(Collections.emptyList(), execution.finalResult().get(COLUMN_DOCUMENTS__FOR_SCHEMA_OUTPUT));
-		assertTrue(execution.streamedText().contains("未检索到相关数据表"));
+		assertTrue(execution.streamedText().contains("未检索到和问题相关的数据表"));
+		// 数据源初始化过：交给说明原因的节点，不写固定回复
+		Map<?, ?> stop = (Map<?, ?>) execution.finalResult().get(STOP_REASON);
+		assertEquals(StopReasons.NO_RELEVANT_TABLE, stop.get("reason"));
+		assertEquals("不存在的查询", stop.get("detail"));
+		assertNull(execution.finalResult().get(FINAL_ANSWER));
+	}
+
+	@Test
+	void apply_emptyTableDocuments_notInitialized_returnsFixedAnswer() throws Exception {
+		OverAllState state = createTestState();
+		state.updateState(Map.of(QUERY_ENHANCE_NODE_OUTPUT, createQueryEnhanceDTO("查询"), AGENT_ID, "7"));
+
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(7L)).thenReturn(600);
+		when(schemaService.getTableDocumentsByDatasource(eq(600), anyString())).thenReturn(Collections.emptyList());
+		when(schemaService.getColumnDocumentsByTableName(eq(600), anyList())).thenReturn(Collections.emptyList());
+		when(vectorStoreService.hasSchemaDocuments("600")).thenReturn(false);
+
+		NodeExecution execution = execute(schemaRecallNode.apply(state), SCHEMA_RECALL_NODE_OUTPUT);
+
+		assertEquals(SchemaRecallNode.NOT_INITIALIZED_ANSWER, execution.finalResult().get(FINAL_ANSWER));
+		assertNull(execution.finalResult().get(STOP_REASON));
 	}
 
 	@Test

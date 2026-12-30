@@ -208,6 +208,11 @@ const NODE_LABEL_MAP: Record<string, NodeDef> = {
 		label: '沿用上一轮',
 		icon: 'mdi-history',
 	},
+	StopExplainNode: {
+		nodeName: 'StopExplainNode',
+		label: '说明未完成原因',
+		icon: 'mdi-information-outline',
+	},
 	PlannerNode: {
 		nodeName: 'PlannerNode',
 		label: '制定计划',

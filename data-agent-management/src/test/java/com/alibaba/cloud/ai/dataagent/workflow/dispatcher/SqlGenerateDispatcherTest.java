@@ -52,11 +52,11 @@ class SqlGenerateDispatcherTest {
 	}
 
 	@Test
-	void apply_endMarkerInSql_routesToEnd() {
+	void apply_endMarkerInSql_routesToStopExplain() {
 		OverAllState state = new OverAllState();
 		state.updateState(Map.of(SQL_GENERATE_OUTPUT, END));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
@@ -69,12 +69,12 @@ class SqlGenerateDispatcherTest {
 	}
 
 	@Test
-	void apply_emptySqlOutput_atMaxRetry_routesToEnd() {
+	void apply_emptySqlOutput_atMaxRetry_routesToStopExplain() {
 		when(properties.getMaxSqlRetryCount()).thenReturn(10);
 		OverAllState state = new OverAllState();
 		state.updateState(Map.of(SQL_GENERATE_COUNT, 10));
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 	@Test
@@ -86,11 +86,11 @@ class SqlGenerateDispatcherTest {
 	}
 
 	@Test
-	void apply_emptySqlOutput_missingCount_defaultsToMax_routesToEnd() {
+	void apply_emptySqlOutput_missingCount_defaultsToMax_routesToStopExplain() {
 		when(properties.getMaxSqlRetryCount()).thenReturn(10);
 		OverAllState state = new OverAllState();
 
-		assertEquals(END, dispatcher.apply(state));
+		assertEquals(STOP_EXPLAIN_NODE, dispatcher.apply(state));
 	}
 
 }

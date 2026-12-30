@@ -52,6 +52,9 @@ public class ChatTurn {
 
 	private String followUpType;
 
+	/** 这一轮开始时智能体启用的数据源；没有启用的数据源、或者是升级前的轮次时为空 */
+	private Integer datasourceId;
+
 	private LocalDateTime createTime;
 
 	private LocalDateTime finishTime;

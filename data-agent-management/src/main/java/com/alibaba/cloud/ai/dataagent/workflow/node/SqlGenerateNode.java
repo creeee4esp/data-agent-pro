@@ -89,9 +89,13 @@ public class SqlGenerateNode implements NodeAction {
 						"正在进行重试评估...", "重试评估完成！", retryOutput -> fallback, preFlux));
 			}
 			Flux<ChatResponse> preFlux = Flux.just(ChatResponseUtil.createResponse(sqlGenerateOutput));
+			Map<String, Object> stop = StopReasons.of(SQL_GENERATE_NODE, StopReasons.SQL_RETRY_EXHAUSTED, stopDetail(
+					executionStep.getStep(), executionStep.getToolParameters().getInstruction(),
+					StateUtil.getObjectValue(state, SQL_REGENERATE_REASON, SqlRetryDto.class, SqlRetryDto.empty())));
 			Flux<GraphResponse<StreamingOutput>> generator = FluxUtil.createStreamingGeneratorWithMessages(
-					this.getClass(), state, "正在进行重试评估...", "重试评估完成！",
-					retryOutput -> Map.of(SQL_GENERATE_OUTPUT, StateGraph.END, SQL_GENERATE_COUNT, 0), preFlux);
+					this.getClass(), state, "正在进行重试评估...", "重试评估完成！", retryOutput -> Map.of(SQL_GENERATE_OUTPUT,
+							StateGraph.END, SQL_GENERATE_COUNT, 0, STOP_REASON, stop),
+					preFlux);
 			// reset the sql generate count
 			return Map.of(SQL_GENERATE_OUTPUT, generator);
 		}
@@ -154,6 +158,8 @@ public class SqlGenerateNode implements NodeAction {
 					if (isUnchangedExecutionRetry(retryDto, failedSql, sql)) {
 						log.warn("Regenerated SQL is unchanged after execution failure; stopping retry loop");
 						result.put(SQL_GENERATE_OUTPUT, StateGraph.END);
+						result.put(STOP_REASON, StopReasons.of(SQL_GENERATE_NODE, StopReasons.SQL_RETRY_UNCHANGED,
+								stopDetail(PlanProcessUtil.getCurrentStepNumber(state), promptForSql, retryDto)));
 					}
 					else {
 						result.put(SQL_GENERATE_OUTPUT, sql);
@@ -210,6 +216,18 @@ public class SqlGenerateNode implements NodeAction {
 		result.put(PLAN_CURRENT_STEP, 1);
 		result.put(SQL_EXECUTE_NODE_OUTPUT, new HashMap<String, String>());
 		return result;
+	}
+
+	/** 交给"说明原因"节点的细节：哪一步、要做什么、最后一次为什么失败 */
+	static String stopDetail(int step, String instruction, SqlRetryDto lastFailure) {
+		StringBuilder detail = new StringBuilder();
+		detail.append("第 ").append(step).append(" 步：").append(StringUtils.defaultString(instruction).strip());
+		if (lastFailure != null && StringUtils.isNotBlank(lastFailure.reason())) {
+			String kind = lastFailure.guardFail() ? "安全校验未通过"
+					: lastFailure.semanticFail() ? "语义检查未通过" : lastFailure.sqlExecuteFail() ? "执行报错" : "失败";
+			detail.append("\n最后一次").append(kind).append("：").append(lastFailure.reason().strip());
+		}
+		return detail.toString();
 	}
 
 	private boolean isUnchangedExecutionRetry(SqlRetryDto retryDto, String failedSql, String generatedSql) {
