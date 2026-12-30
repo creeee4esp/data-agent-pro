@@ -6,11 +6,19 @@ layers:
   rules:
     periods: [1d]
     dws:
-      trade: [user, cate1, prov]
-      pay: [channel]
+      # 仅为 S2 备选 SQL 需要的粒度生成月表，其他粒度仍用日表。
+      trade:
+        user: [1d]
+        cate1: [1d]
+        prov: [1d]
+        brand: [1m]
+        level: [1m]
+      pay:
+        channel: [1d]
+        user: [1m]
       refund: [reason]
       ship: [warehouse]
-      visit: [cate1]
+      visit: [cate1, visitor]
 noise:
   source_prefixes: []
   backup_ratio: 0.5
