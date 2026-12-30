@@ -23,6 +23,7 @@ import com.alibaba.cloud.ai.dataagent.entity.LogicalRelation;
 import com.alibaba.cloud.ai.dataagent.enums.BizDataSourceTypeEnum;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
 import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
+import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.SchemaGraphCache;
@@ -60,6 +61,8 @@ public class DatasourceController {
 	private final SchemaSyncService schemaSyncService;
 
 	private final SchemaGraphCache schemaGraphCache;
+
+	private final BusinessKnowledgeService businessKnowledgeService;
 
 	/**
 	 * Get all data source list
@@ -165,6 +168,12 @@ public class DatasourceController {
 			}
 			catch (RuntimeException e) {
 				log.warn("Failed to delete schema vectors of datasource {}: {}", id, e.getMessage());
+			}
+			try {
+				businessKnowledgeService.deleteVectorsByDatasource(id);
+			}
+			catch (RuntimeException e) {
+				log.warn("Failed to delete business knowledge vectors of datasource {}: {}", id, e.getMessage());
 			}
 			datasourceService.deleteDatasource(id);
 			schemaGraphCache.invalidate(id);

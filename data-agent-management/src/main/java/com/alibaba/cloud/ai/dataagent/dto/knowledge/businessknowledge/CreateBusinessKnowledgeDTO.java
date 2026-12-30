@@ -45,4 +45,7 @@ public class CreateBusinessKnowledgeDTO {
 	@NotNull(message = "Agent ID cannot be Null")
 	private Long agentId; // Associated agent ID
 
+	@NotNull(message = "Datasource ID cannot be Null")
+	private Long datasourceId; // 所属数据源ID
+
 }

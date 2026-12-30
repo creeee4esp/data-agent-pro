@@ -48,25 +48,25 @@ class BusinessKnowledgeControllerTest {
 	@Test
 	void list_withoutKeyword_returnsAllForAgent() {
 		BusinessKnowledgeVO vo = BusinessKnowledgeVO.builder().id(1L).businessTerm("Revenue").build();
-		when(businessKnowledgeService.getKnowledge(1L)).thenReturn(List.of(vo));
+		when(businessKnowledgeService.getKnowledge(1L, null)).thenReturn(List.of(vo));
 
-		ApiResponse<List<BusinessKnowledgeVO>> result = controller.list("1", null);
+		ApiResponse<List<BusinessKnowledgeVO>> result = controller.list("1", null, null);
 
 		assertTrue(result.isSuccess());
 		assertEquals(1, result.getData().size());
-		verify(businessKnowledgeService).getKnowledge(1L);
+		verify(businessKnowledgeService).getKnowledge(1L, null);
 	}
 
 	@Test
 	void list_withKeyword_callsSearch() {
 		BusinessKnowledgeVO vo = BusinessKnowledgeVO.builder().id(1L).businessTerm("Revenue").build();
-		when(businessKnowledgeService.searchKnowledge(1L, "Rev")).thenReturn(List.of(vo));
+		when(businessKnowledgeService.searchKnowledge(1L, 3L, "Rev")).thenReturn(List.of(vo));
 
-		ApiResponse<List<BusinessKnowledgeVO>> result = controller.list("1", "Rev");
+		ApiResponse<List<BusinessKnowledgeVO>> result = controller.list("1", 3L, "Rev");
 
 		assertTrue(result.isSuccess());
 		assertEquals(1, result.getData().size());
-		verify(businessKnowledgeService).searchKnowledge(1L, "Rev");
+		verify(businessKnowledgeService).searchKnowledge(1L, 3L, "Rev");
 	}
 
 	@Test
@@ -95,6 +95,7 @@ class BusinessKnowledgeControllerTest {
 			.businessTerm("GMV")
 			.description("Gross Merchandise Volume")
 			.agentId(1L)
+			.datasourceId(3L)
 			.build();
 		BusinessKnowledgeVO vo = BusinessKnowledgeVO.builder().id(1L).businessTerm("GMV").build();
 		when(businessKnowledgeService.addKnowledge(dto)).thenReturn(vo);

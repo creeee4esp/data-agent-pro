@@ -17,11 +17,19 @@ INSERT INTO datasource (id, name, type, host, port, database_name, username, pas
 (3, 'product_db', 'h2', 'nl2sql_database', 0, 'product_db', 'root', 'root', 'jdbc:h2:mem:nl2sql_database;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=true;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE', 'inactive', 'unknown', 'h2测试数据库，包含核心业务数据', 2100246635, NOW(), NOW())
 ON DUPLICATE KEY UPDATE name=VALUES(name);
 
--- 业务知识示例数据（依赖 agent）
-INSERT INTO business_knowledge (id, business_term, description, synonyms, is_recall, agent_id, created_time, updated_time) VALUES
-(1, '成交金额', '成交金额为 status = ''completed'' 的订单 total_amount 之和。', '销售额, 成交额, 已完成订单金额', 1, 1, NOW(), NOW()),
-(2, '订单用户', '订单通过 orders.user_id = users.id 关联用户。', '客户, 买家, 下单用户', 1, 1, NOW(), NOW()),
-(3, 'Customer Retention Rate', 'The percentage of customers who continue to use a service over a given period.', 'retention, customer loyalty', 0, 2, NOW(), NOW())
+-- 智能体数据源关联示例数据（依赖 agent 和 datasource）
+INSERT INTO agent_datasource (id, agent_id, datasource_id, is_active, create_time, update_time) VALUES
+(1, 1, 3, 1, NOW(), NOW()),  -- 电商订单分析智能体使用H2示例数据库
+(2, 2, 1, 0, NOW(), NOW()),  -- 销售数据分析智能体使用生产环境数据库
+(3, 3, 1, 0, NOW(), NOW()),  -- 财务报表智能体使用生产环境数据库
+(4, 4, 1, 0, NOW(), NOW())  -- 库存管理智能体使用生产环境数据库
+ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id);
+
+-- 业务知识示例数据（依赖 agent 和 datasource）
+INSERT INTO business_knowledge (id, business_term, description, synonyms, is_recall, agent_id, datasource_id, created_time, updated_time) VALUES
+(1, '成交金额', '成交金额为 status = ''completed'' 的订单 total_amount 之和。', '销售额, 成交额, 已完成订单金额', 1, 1, 3, NOW(), NOW()),
+(2, '订单用户', '订单通过 orders.user_id = users.id 关联用户。', '客户, 买家, 下单用户', 1, 1, 3, NOW(), NOW()),
+(3, 'Customer Retention Rate', 'The percentage of customers who continue to use a service over a given period.', 'retention, customer loyalty', 0, 2, 1, NOW(), NOW())
 ON DUPLICATE KEY UPDATE business_term=VALUES(business_term);
 
 -- 语义模型示例数据（依赖 agent 和 datasource）
@@ -41,11 +49,3 @@ INSERT INTO agent_knowledge (id, agent_id, title, content, type, is_recall, embe
 (6, 3, '财务报表能力边界', '当前示例数据没有会计科目、凭证和现金流表，不能生成可靠财务报表；应先绑定包含财务数据的数据源。', 'FAQ', 1, 'PENDING', 'text', '当前示例库能否生成财务报表？', NOW(), NOW()),
 (7, 4, '库存分析能力边界', '当前示例库可使用 products.stock 查看商品库存，但没有入库、出库、仓库和供应商流水，无法完成完整供应链分析。', 'FAQ', 1, 'PENDING', 'text', '当前示例库支持哪些库存分析？', NOW(), NOW())
 ON DUPLICATE KEY UPDATE title=VALUES(title), content=VALUES(content), type=VALUES(type), file_type=VALUES(file_type), question=VALUES(question);
-
--- 智能体数据源关联示例数据（依赖 agent 和 datasource）
-INSERT INTO agent_datasource (id, agent_id, datasource_id, is_active, create_time, update_time) VALUES 
-(1, 1, 3, 1, NOW(), NOW()),  -- 电商订单分析智能体使用H2示例数据库
-(2, 2, 1, 0, NOW(), NOW()),  -- 销售数据分析智能体使用生产环境数据库
-(3, 3, 1, 0, NOW(), NOW()),  -- 财务报表智能体使用生产环境数据库
-(4, 4, 1, 0, NOW(), NOW())  -- 库存管理智能体使用生产环境数据库
-ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id);

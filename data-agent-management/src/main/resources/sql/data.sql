@@ -9,16 +9,29 @@ INSERT INTO `agent` (`id`, `name`, `description`, `avatar`, `status`, `api_key`,
 (4, '库存管理智能体', '专注于库存数据管理和供应链分析的智能体', NULL, 'draft', NULL, 0, '你是一个库存管理专家，能够帮助用户查询库存状态、分析供应链数据。', '供应链', 2100246635, '库存管理,供应链,物流', NOW(), NOW())
 ON DUPLICATE KEY UPDATE name=VALUES(name), description=VALUES(description), avatar=VALUES(avatar), prompt=VALUES(prompt), category=VALUES(category), tags=VALUES(tags), update_time=NOW();
 
+-- 数据源示例数据
+-- 示例数据源可以运行docker-compose-datasource.yml建立，或者手动修改为自己的数据源
+INSERT IGNORE INTO `datasource` (`id`, `name`, `type`, `host`, `port`, `database_name`, `username`, `password`, `connection_url`, `status`, `test_status`, `description`, `creator_id`, `create_time`, `update_time`) VALUES
+(1, '生产环境MySQL数据库', 'mysql', 'mysql-data', 3306, 'product_db', 'root', 'root', 'jdbc:mysql://mysql-data:3306/product_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true', 'inactive', 'unknown', '生产环境主数据库，包含核心业务数据', 2100246635, NOW(), NOW()),
+(2, '数据仓库PostgreSQL', 'postgresql', 'postgres-data', 5432, 'data_warehouse', 'postgres', 'postgres', 'jdbc:postgresql://postgres-data:5432/data_warehouse', 'inactive', 'unknown', '数据仓库，用于数据分析和报表生成', 2100246635, NOW(), NOW());
+
+-- 智能体数据源关联示例数据
+INSERT IGNORE INTO `agent_datasource` (`id`, `agent_id`, `datasource_id`, `is_active`, `create_time`, `update_time`) VALUES
+(1, 1, 1, 1, NOW(), NOW()),  -- 电商订单分析智能体使用生产环境数据库
+(2, 2, 1, 0, NOW(), NOW()),  -- 销售数据分析智能体使用生产环境数据库
+(3, 3, 1, 0, NOW(), NOW()),  -- 财务报表智能体使用生产环境数据库
+(4, 4, 1, 0, NOW(), NOW());  -- 库存管理智能体使用生产环境数据库
+
 -- 业务知识示例数据
 -- 参考 KNOWLEDGE_USAGE.md：业务名称用标准术语，描述要"讲人话"说明计算公式和过滤条件，同义词枚举所有可能叫法
-INSERT INTO `business_knowledge` (`id`, `business_term`, `description`, `synonyms`, `is_recall`, `agent_id`, `created_time`, `updated_time`, `embedding_status`) VALUES
+INSERT INTO `business_knowledge` (`id`, `business_term`, `description`, `synonyms`, `is_recall`, `agent_id`, `datasource_id`, `created_time`, `updated_time`, `embedding_status`) VALUES
 -- 电商场景示例
-(1, 'GMV', 'GMV（商品交易总额）= orders 表中 status = ''completed'' 的订单 total_amount 总和。pending 和 cancelled 状态不计入。', '流水, 交易额, 全站销售额, 总成交额, 商品交易总额', 1, 1, NOW(), NOW(), 'PENDING'),
-(2, '成交用户数', '成交用户数是在选定时间段内，orders 表中 status = ''completed'' 的去重 user_id 数量。当前示例库没有登录日志，不能据此计算 DAU、WAU 或 MAU。', '购买用户数, 成交人数, 下单用户数', 1, 1, NOW(), NOW(), 'PENDING'),
-(3, '复购率', '复购率 = 完成订单数大于等于2的去重用户数 / 至少有1笔完成订单的去重用户数 × 100%。订单口径使用 orders.status = ''completed''。', '重复购买率, 回头率, 再次购买比例', 1, 1, NOW(), NOW(), 'PENDING'),
+(1, 'GMV', 'GMV（商品交易总额）= orders 表中 status = ''completed'' 的订单 total_amount 总和。pending 和 cancelled 状态不计入。', '流水, 交易额, 全站销售额, 总成交额, 商品交易总额', 1, 1, 1, NOW(), NOW(), 'PENDING'),
+(2, '成交用户数', '成交用户数是在选定时间段内，orders 表中 status = ''completed'' 的去重 user_id 数量。当前示例库没有登录日志，不能据此计算 DAU、WAU 或 MAU。', '购买用户数, 成交人数, 下单用户数', 1, 1, 1, NOW(), NOW(), 'PENDING'),
+(3, '复购率', '复购率 = 完成订单数大于等于2的去重用户数 / 至少有1笔完成订单的去重用户数 × 100%。订单口径使用 orders.status = ''completed''。', '重复购买率, 回头率, 再次购买比例', 1, 1, 1, NOW(), NOW(), 'PENDING'),
 -- 销售场景示例
-(4, '客单价', '客单价 = orders 表中已完成订单的 total_amount 总和 / 已完成订单数，过滤条件为 status = ''completed''。', '平均订单金额, 每单平均金额, 单均金额, AOV', 1, 2, NOW(), NOW(), 'PENDING'),
-(5, '转化率', '转化率需要访问用户数等流量数据作为分母。当前示例库只有订单和商品数据，不能可靠计算访问到下单的转化率；应先接入访问日志数据。', '转化比例, 购买转化率, 下单转化率, CVR', 1, 2, NOW(), NOW(), 'PENDING')
+(4, '客单价', '客单价 = orders 表中已完成订单的 total_amount 总和 / 已完成订单数，过滤条件为 status = ''completed''。', '平均订单金额, 每单平均金额, 单均金额, AOV', 1, 2, 1, NOW(), NOW(), 'PENDING'),
+(5, '转化率', '转化率需要访问用户数等流量数据作为分母。当前示例库只有订单和商品数据，不能可靠计算访问到下单的转化率；应先接入访问日志数据。', '转化比例, 购买转化率, 下单转化率, CVR', 1, 2, 1, NOW(), NOW(), 'PENDING')
 ON DUPLICATE KEY UPDATE
     embedding_status=IF(
         NOT (business_term <=> VALUES(business_term))
@@ -77,16 +90,3 @@ ON DUPLICATE KEY UPDATE
     file_type=VALUES(file_type),
     question=VALUES(question),
     updated_time=NOW();
-
--- 数据源示例数据
--- 示例数据源可以运行docker-compose-datasource.yml建立，或者手动修改为自己的数据源
-INSERT IGNORE INTO `datasource` (`id`, `name`, `type`, `host`, `port`, `database_name`, `username`, `password`, `connection_url`, `status`, `test_status`, `description`, `creator_id`, `create_time`, `update_time`) VALUES 
-(1, '生产环境MySQL数据库', 'mysql', 'mysql-data', 3306, 'product_db', 'root', 'root', 'jdbc:mysql://mysql-data:3306/product_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true', 'inactive', 'unknown', '生产环境主数据库，包含核心业务数据', 2100246635, NOW(), NOW()),
-(2, '数据仓库PostgreSQL', 'postgresql', 'postgres-data', 5432, 'data_warehouse', 'postgres', 'postgres', 'jdbc:postgresql://postgres-data:5432/data_warehouse', 'inactive', 'unknown', '数据仓库，用于数据分析和报表生成', 2100246635, NOW(), NOW());
-
--- 智能体数据源关联示例数据
-INSERT IGNORE INTO `agent_datasource` (`id`, `agent_id`, `datasource_id`, `is_active`, `create_time`, `update_time`) VALUES 
-(1, 1, 1, 1, NOW(), NOW()),  -- 电商订单分析智能体使用生产环境数据库
-(2, 2, 1, 0, NOW(), NOW()),  -- 销售数据分析智能体使用生产环境数据库
-(3, 3, 1, 0, NOW(), NOW()),  -- 财务报表智能体使用生产环境数据库
-(4, 4, 1, 0, NOW(), NOW());  -- 库存管理智能体使用生产环境数据库

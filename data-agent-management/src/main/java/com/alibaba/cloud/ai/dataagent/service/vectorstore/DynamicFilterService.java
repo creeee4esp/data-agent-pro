@@ -40,25 +40,39 @@ public class DynamicFilterService {
 	private final BusinessKnowledgeMapper businessKnowledgeMapper;
 
 	public Filter.Expression buildDynamicFilter(String agentId, String vectorType) {
-		return buildDynamicFilter(agentId, vectorType, false);
+		return buildDynamicFilter(agentId, vectorType, false, null);
+	}
+
+	public Filter.Expression buildDynamicFilter(String agentId, String vectorType, boolean recallInMetadata) {
+		return buildDynamicFilter(agentId, vectorType, recallInMetadata, null);
 	}
 
 	/**
 	 * @param recallInMetadata 向量库能否只改 metadata：能的话，召回开关已同步写在文档的 {@code recall} 字段上，直接按它过滤
 	 * （{@code recall == true}），不再每次查 MySQL 拼一个越来越长的 id 列表。不用 {@code != false}：Spring AI 的
 	 * ES 过滤转换器会把它转成 {@code metadata.recall: NOT false}，ES 解析失败
+	 * @param datasourceId 业务知识所属数据源；业务知识必传，未传时不召回
 	 */
-	public Filter.Expression buildDynamicFilter(String agentId, String vectorType, boolean recallInMetadata) {
+	public Filter.Expression buildDynamicFilter(String agentId, String vectorType, boolean recallInMetadata,
+			Integer datasourceId) {
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
 		List<Filter.Expression> conditions = new ArrayList<>();
+
+		boolean businessTerm = DocumentMetadataConstant.BUSINESS_TERM.equals(vectorType);
+		if (businessTerm && datasourceId == null) {
+			log.warn("Business term filter requires datasourceId. AgentId: {}", agentId);
+			return null;
+		}
 
 		// 必须条件
 		conditions.add(b.eq(Constant.AGENT_ID, agentId).build());
 		conditions.add(b.eq(DocumentMetadataConstant.VECTOR_TYPE, vectorType).build());
 
-		boolean knowledge = DocumentMetadataConstant.AGENT_KNOWLEDGE.equals(vectorType)
-				|| DocumentMetadataConstant.BUSINESS_TERM.equals(vectorType);
+		boolean knowledge = DocumentMetadataConstant.AGENT_KNOWLEDGE.equals(vectorType) || businessTerm;
 		if (recallInMetadata && knowledge) {
+			if (businessTerm) {
+				conditions.add(b.eq(Constant.DATASOURCE_ID, datasourceId.toString()).build());
+			}
 			conditions.add(b.eq(DocumentMetadataConstant.RECALL, true).build());
 			return combineWithAnd(conditions);
 		}
@@ -79,12 +93,13 @@ public class DynamicFilterService {
 				break;
 
 			case DocumentMetadataConstant.BUSINESS_TERM:
-				// 场景 B: 业务知识 -> 查 business_knowledge 表的需要召回的
+				// 场景 B: 业务知识 -> 查该数据源下需要召回的 ID；不依赖 metadata.datasourceId，兼容旧文档
 				List<Long> recalledBusinessKnowledgeIds = businessKnowledgeMapper
-					.selectRecalledKnowledgeIds(Long.valueOf(agentId));
+					.selectRecalledKnowledgeIds(Long.valueOf(agentId), datasourceId.longValue());
 
 				if (recalledBusinessKnowledgeIds.isEmpty()) {
-					log.warn("Agent {} has no recalled business terms. Returning empty filter signal.", agentId);
+					log.warn("Agent {} has no recalled business terms for datasource {}. Returning empty filter signal.",
+							agentId, datasourceId);
 					return null;
 				}
 				else {

@@ -47,6 +47,7 @@ import com.alibaba.cloud.ai.dataagent.connector.accessor.Accessor;
 import com.alibaba.cloud.ai.dataagent.dto.prompt.SqlGenerationDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.SchemaDTO;
 import com.alibaba.cloud.ai.dataagent.dto.schema.TableDTO;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeRetriever;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
@@ -131,9 +132,12 @@ class EndToEndBenchmarkIT {
 				Path corpus = Paths
 					.get(System.getProperty("benchmark.knowledge.dir", "../tools/dataset-gen/knowledge"));
 				KnowledgeCorpusLoader corpusLoader = KnowledgeCorpusLoader.load(env, corpus, EVIDENCE_AGENT_ID);
+				AgentDatasourceMapper datasourceMapper = mock(AgentDatasourceMapper.class);
+				when(datasourceMapper.selectActiveDatasourceIdByAgentId(Long.valueOf(EVIDENCE_AGENT_ID)))
+					.thenReturn(BenchmarkEnvironment.DATASOURCE_ID);
 				evidenceNode = new EvidenceRecallNode(llm, env.getVectorStoreService(), new JsonParseUtil(llm),
 						corpusLoader.mapper(),
-						new AgentKnowledgeRetriever(env.getVectorStoreService(), env.getProperties()));
+						new AgentKnowledgeRetriever(env.getVectorStoreService(), env.getProperties()), datasourceMapper);
 			}
 
 			List<Map<String, Object>> rows = new ArrayList<>();

@@ -82,6 +82,7 @@ final class KnowledgeCorpusLoader {
 			BusinessKnowledge k = new BusinessKnowledge();
 			k.setId((long) (i + 1));
 			k.setAgentId(Long.valueOf(agentId));
+			k.setDatasourceId((long) BenchmarkEnvironment.DATASOURCE_ID);
 			k.setBusinessTerm(b.get("businessTerm").asText());
 			k.setDescription(b.get("description").asText());
 			List<String> synonyms = new ArrayList<>();

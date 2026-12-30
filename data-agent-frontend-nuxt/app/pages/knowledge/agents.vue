@@ -90,6 +90,18 @@
 				>
 					<div class="d-flex flex-wrap ga-3">
 						<v-select
+							v-model="agentFilter"
+							label="所属智能体"
+							:items="agentFilterOptions"
+							item-title="title"
+							item-value="value"
+							variant="outlined"
+							density="compact"
+							hide-details
+							style="max-width: 220px"
+							@update:model-value="handleAgentFilterChange"
+						/>
+						<v-select
 							v-model="queryParams.type"
 							label="知识类型"
 							:items="knowledgeTypeOptions"
@@ -138,6 +150,13 @@
 				:loading="loading"
 				hide-default-footer
 			>
+				<!-- eslint-disable-next-line vue/valid-v-slot -->
+				<template #item.agentId="{ item }">
+					<v-chip size="small" variant="tonal" color="indigo">
+						{{ getAgentName(item.agentId) }}
+					</v-chip>
+				</template>
+
 				<!-- eslint-disable-next-line vue/valid-v-slot -->
 				<template #item.type="{ item }">
 					<v-chip size="small" variant="tonal" :color="getTypeColor(item.type)">
@@ -322,6 +341,23 @@
 
 				<v-card-text class="pa-6">
 					<v-form ref="formRef">
+						<div v-if="!isEdit" class="mb-5">
+							<p class="text-body-2 font-weight-medium text-grey-darken-2 mb-2">
+								所属智能体 <span class="text-error">*</span>
+							</p>
+							<v-select
+								v-model="knowledgeForm.agentId"
+								:items="agentSelectOptions"
+								item-title="title"
+								item-value="value"
+								placeholder="请选择所属智能体"
+								variant="outlined"
+								density="compact"
+								:rules="[(v) => !!v || '请选择所属智能体']"
+								hide-details="auto"
+							/>
+						</div>
+
 						<div class="mb-5">
 							<p class="text-body-2 font-weight-medium text-grey-darken-2 mb-2">
 								知识类型 <span class="text-error">*</span>
@@ -498,7 +534,7 @@ import agentKnowledgeService, {
 	type AgentKnowledge,
 	type AgentKnowledgeQueryDTO,
 } from '~/services/agentKnowledge/index';
-import agentService from '~/services/agent/index';
+import agentService, { type Agent } from '~/services/agent/index';
 import { useCrudPage } from '~/composables/useCrudPage/index';
 
 interface KnowledgeForm extends AgentKnowledge {
@@ -506,22 +542,36 @@ interface KnowledgeForm extends AgentKnowledge {
 	splitterType?: string;
 }
 
-const DEFAULT_AGENT_ID = 0;
-const route = useRoute();
-const agentId = ref<number>(DEFAULT_AGENT_ID);
 
-async function resolveAgentId() {
-	const routeAgentId = Number(route.query.agentId);
-	if (Number.isFinite(routeAgentId) && routeAgentId > 0) {
-		agentId.value = routeAgentId;
-		return;
-	}
+const route = useRoute();
+const initialAgentId = Number(route.query.agentId);
+const agentFilter = ref<number>(
+	Number.isFinite(initialAgentId) && initialAgentId > 0 ? initialAgentId : 0,
+);
+const agents = ref<Agent[]>([]);
+
+const agentFilterOptions = computed(() => [
+	{ title: '全部智能体', value: 0 },
+	...agents.value
+		.filter((item) => item.id && item.id > 0)
+		.map((item) => ({ title: item.name || `智能体 ${item.id}`, value: item.id! })),
+]);
+
+const agentSelectOptions = computed(() =>
+	agentFilterOptions.value.filter((option) => option.value > 0),
+);
+
+function getAgentName(agentId?: number): string {
+	if (!agentId) return '未知智能体';
+	const matched = agents.value.find((item) => item.id === agentId);
+	return matched?.name || `智能体 ${agentId}`;
+}
+
+async function loadAgents() {
 	try {
-		const agents = await agentService.list();
-		const fallbackId = agents.find((item) => item.id && item.id > 0)?.id;
-		agentId.value = fallbackId ?? DEFAULT_AGENT_ID;
+		agents.value = (await agentService.list()) || [];
 	} catch {
-		agentId.value = DEFAULT_AGENT_ID;
+		agents.value = [];
 	}
 }
 
@@ -536,13 +586,27 @@ const selectedFile = ref<File | null>(null);
 const retryLoadingMap = ref<Record<number, boolean>>({});
 
 const queryParams = reactive<AgentKnowledgeQueryDTO>({
-	agentId: agentId.value,
+	agentId: undefined,
 	title: '',
 	type: '',
 	embeddingStatus: '',
 	pageNum: 1,
 	pageSize: 10,
 });
+
+function buildQueryPayload(): AgentKnowledgeQueryDTO {
+	const payload: AgentKnowledgeQueryDTO = {
+		...queryParams,
+		type: queryParams.type || '',
+		embeddingStatus: queryParams.embeddingStatus || '',
+	};
+	if (agentFilter.value > 0) {
+		payload.agentId = agentFilter.value;
+	} else {
+		delete payload.agentId;
+	}
+	return payload;
+}
 
 const totalPages = computed(() => {
 	const pageSize = queryParams.pageSize || 10;
@@ -569,12 +633,7 @@ const {
 	closeDialog,
 } = useCrudPage<KnowledgeForm>({
 	loadFn: async () => {
-		queryParams.agentId = agentId.value;
-		const result = await agentKnowledgeService.queryByPage({
-			...queryParams,
-			type: queryParams.type || '',
-			embeddingStatus: queryParams.embeddingStatus || '',
-		});
+		const result = await agentKnowledgeService.queryByPage(buildQueryPayload());
 		if (result.success) {
 			total.value = result.total || 0;
 			return result.data || [];
@@ -586,7 +645,7 @@ const {
 		return [];
 	},
 	defaultFormFactory: () => ({
-		agentId: agentId.value,
+		agentId: agentFilter.value > 0 ? agentFilter.value : undefined,
 		title: '',
 		content: '',
 		type: 'DOCUMENT',
@@ -598,15 +657,9 @@ const {
 });
 
 async function loadKnowledgeList() {
-	// Delegate to useCrudPage's loadItems — re-create wrapper since loadFn is dynamic
-	queryParams.agentId = agentId.value;
 	loading.value = true;
 	try {
-		const result = await agentKnowledgeService.queryByPage({
-			...queryParams,
-			type: queryParams.type || '',
-			embeddingStatus: queryParams.embeddingStatus || '',
-		});
+		const result = await agentKnowledgeService.queryByPage(buildQueryPayload());
 		if (result.success) {
 			knowledgeList.value = result.data || [];
 			total.value = result.total || 0;
@@ -625,12 +678,12 @@ async function loadKnowledgeList() {
 
 function openCreateDialog() {
 	_openCreateDialog();
-	knowledgeForm.value.agentId = agentId.value;
 	selectedFile.value = null;
 }
 
 const headers = [
 	{ title: '标题', key: 'title', minWidth: '170px' },
+	{ title: '所属智能体', key: 'agentId', width: '150px', sortable: false },
 	{ title: '类型', key: 'type', width: '110px', sortable: false },
 	{
 		title: '处理状态',
@@ -711,9 +764,15 @@ function toggleFilter() {
 }
 
 function clearFilters() {
+	agentFilter.value = 0;
 	queryParams.type = '';
 	queryParams.embeddingStatus = '';
 	handleSearch();
+}
+
+function handleAgentFilterChange() {
+	queryParams.pageNum = 1;
+	loadKnowledgeList();
 }
 
 function handleSearch() {
@@ -869,8 +928,13 @@ async function saveKnowledge() {
 				return;
 			}
 		} else {
+			const targetAgentId = Number(knowledgeForm.value.agentId);
+			if (!Number.isFinite(targetAgentId) || targetAgentId <= 0) {
+				$tip('请选择所属智能体', { color: 'warning' });
+				return;
+			}
 			const fd = new FormData();
-			fd.append('agentId', String(agentId.value));
+			fd.append('agentId', String(targetAgentId));
 			fd.append('title', knowledgeForm.value.title || '');
 			fd.append('type', knowledgeForm.value.type || 'DOCUMENT');
 			fd.append('isRecall', knowledgeForm.value.isRecall ? '1' : '0');
@@ -906,10 +970,21 @@ async function saveKnowledge() {
 	}
 }
 
+watch(
+	() => route.query.agentId,
+	(value) => {
+		const next = Number(value);
+		const nextFilter = Number.isFinite(next) && next > 0 ? next : 0;
+		if (nextFilter !== agentFilter.value) {
+			agentFilter.value = nextFilter;
+			queryParams.pageNum = 1;
+			loadKnowledgeList();
+		}
+	},
+);
+
 onMounted(async () => {
-	await resolveAgentId();
-	queryParams.agentId = agentId.value;
-	knowledgeForm.value.agentId = agentId.value;
+	await loadAgents();
 	await loadKnowledgeList();
 });
 </script>

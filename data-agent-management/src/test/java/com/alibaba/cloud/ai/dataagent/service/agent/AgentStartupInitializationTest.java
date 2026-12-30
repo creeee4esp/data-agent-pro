@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.agent;
 
+import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.dto.ModelConfigDTO;
 import com.alibaba.cloud.ai.dataagent.entity.Agent;
@@ -37,6 +38,7 @@ import com.alibaba.cloud.ai.dataagent.service.schema.SchemaInitJobService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -226,16 +228,18 @@ class AgentStartupInitializationTest {
 	void syncRecallFlags_updatesOncePerAgentTypeAndValueInsteadOfPerRow() {
 		when(agentVectorStoreService.supportsMetadataUpdate()).thenReturn(true);
 		when(businessKnowledgeMapper.selectAll()).thenReturn(List.of(business(1L, 1L, 1, 0), business(2L, 1L, 1, 0),
-				business(3L, 1L, 0, 0), business(4L, 1L, 1, 1)));
+				business(3L, 1L, 0, 0), business(4L, 1L, 1, 1), business(5L, 1L, 1, 0, null)));
 		when(agentKnowledgeMapper.selectForRecallSync())
 			.thenReturn(List.of(knowledge(20001, 1, 1), knowledge(20002, 1, 1), knowledge(5, 2, null)));
 
 		initialization.syncRecallFlags();
 
-		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
-				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(1L, 2L), true);
-		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.BUSINESS_TERM,
-				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(3L), false);
+		verify(agentVectorStoreService).updateKnowledgeMetadata("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(1L, 2L), Map.of(DocumentMetadataConstant.RECALL,
+						true, Constant.DATASOURCE_ID, "10"));
+		verify(agentVectorStoreService).updateKnowledgeMetadata("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(3L), Map.of(DocumentMetadataConstant.RECALL,
+						false, Constant.DATASOURCE_ID, "10"));
 		verify(agentVectorStoreService).updateRecallFlags("1", DocumentMetadataConstant.AGENT_KNOWLEDGE,
 				DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID, List.of(20001, 20002), true);
 		verify(agentVectorStoreService).updateRecallFlags("2", DocumentMetadataConstant.AGENT_KNOWLEDGE,
@@ -244,9 +248,15 @@ class AgentStartupInitializationTest {
 	}
 
 	private static BusinessKnowledge business(Long id, Long agentId, Integer isRecall, Integer isDeleted) {
+		return business(id, agentId, isRecall, isDeleted, 10L);
+	}
+
+	private static BusinessKnowledge business(Long id, Long agentId, Integer isRecall, Integer isDeleted,
+			Long datasourceId) {
 		BusinessKnowledge k = new BusinessKnowledge();
 		k.setId(id);
 		k.setAgentId(agentId);
+		k.setDatasourceId(datasourceId);
 		k.setIsRecall(isRecall);
 		k.setIsDeleted(isDeleted);
 		return k;

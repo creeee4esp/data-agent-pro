@@ -129,6 +129,9 @@ public class DocumentConverterUtil {
 		metadata.put(Constant.AGENT_ID, businessKnowledge.getAgentId().toString());
 		metadata.put(DocumentMetadataConstant.DB_BUSINESS_TERM_ID, businessKnowledge.getId());
 		metadata.put(DocumentMetadataConstant.RECALL, isRecalled(businessKnowledge.getIsRecall()));
+		if (businessKnowledge.getDatasourceId() != null) {
+			metadata.put(Constant.DATASOURCE_ID, businessKnowledge.getDatasourceId().toString());
+		}
 
 		return new Document(content, metadata);
 	}

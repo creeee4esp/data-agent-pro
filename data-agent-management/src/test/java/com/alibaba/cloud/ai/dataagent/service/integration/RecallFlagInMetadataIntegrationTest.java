@@ -59,6 +59,7 @@ class RecallFlagInMetadataIntegrationTest {
 		legacy.put(Constant.AGENT_ID, "1");
 		legacy.put(DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.BUSINESS_TERM);
 		legacy.put(DocumentMetadataConstant.DB_BUSINESS_TERM_ID, 11L);
+		legacy.put(Constant.DATASOURCE_ID, "3");
 		service.addDocuments("1", List.of(new Document("业务名词: 订单金额", legacy)));
 	}
 
@@ -92,7 +93,7 @@ class RecallFlagInMetadataIntegrationTest {
 	}
 
 	private List<Document> search() {
-		return service.getDocumentsForAgent("1", "订单", DocumentMetadataConstant.BUSINESS_TERM, 10, 0.0);
+		return service.getDocumentsForAgent("1", "订单", DocumentMetadataConstant.BUSINESS_TERM, 3, 10, 0.0);
 	}
 
 	private static Map<String, Object> match(Long id) {
@@ -104,6 +105,7 @@ class RecallFlagInMetadataIntegrationTest {
 		BusinessKnowledge k = new BusinessKnowledge();
 		k.setId(id);
 		k.setAgentId(1L);
+		k.setDatasourceId(3L);
 		k.setBusinessTerm(name);
 		k.setDescription(name + "的定义");
 		k.setIsRecall(1);
@@ -123,4 +125,26 @@ class RecallFlagInMetadataIntegrationTest {
 		assertThat(search()).isEmpty();
 	}
 
+
+	@Test
+	void legacyDocumentWithoutDatasourceIsExcludedUntilBound() {
+		Map<String, Object> unbound = new HashMap<>();
+		unbound.put(Constant.AGENT_ID, "1");
+		unbound.put(DocumentMetadataConstant.VECTOR_TYPE, DocumentMetadataConstant.BUSINESS_TERM);
+		unbound.put(DocumentMetadataConstant.DB_BUSINESS_TERM_ID, 12L);
+		unbound.put(DocumentMetadataConstant.RECALL, true);
+		service.addDocuments("1", List.of(new Document("业务名词: 订单金额", unbound)));
+
+		assertThat(search()).extracting(d -> d.getMetadata().get(DocumentMetadataConstant.DB_BUSINESS_TERM_ID))
+			.doesNotContain(12L);
+		int updated = service.updateKnowledgeMetadata("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(12L),
+				Map.of(Constant.DATASOURCE_ID, "3"));
+		assertThat(updated).isEqualTo(1);
+		assertThat(search()).extracting(d -> d.getMetadata().get(DocumentMetadataConstant.DB_BUSINESS_TERM_ID))
+			.contains(12L);
+		assertThat(service.updateKnowledgeMetadata("1", DocumentMetadataConstant.BUSINESS_TERM,
+				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, List.of(12L), Map.of(Constant.DATASOURCE_ID, "3")))
+			.isZero();
+	}
 }

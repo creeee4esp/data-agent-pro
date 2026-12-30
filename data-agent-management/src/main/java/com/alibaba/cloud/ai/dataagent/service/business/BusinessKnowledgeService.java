@@ -24,11 +24,11 @@ import java.util.List;
 // TODO 添加一个分页查询的方法
 public interface BusinessKnowledgeService {
 
-	List<BusinessKnowledgeVO> getKnowledge(Long agentId);
+	List<BusinessKnowledgeVO> getKnowledge(Long agentId, Long datasourceId);
 
 	List<BusinessKnowledgeVO> getAllKnowledge();
 
-	List<BusinessKnowledgeVO> searchKnowledge(Long agentId, String keyword);
+	List<BusinessKnowledgeVO> searchKnowledge(Long agentId, Long datasourceId, String keyword);
 
 	BusinessKnowledgeVO getKnowledgeById(Long id);
 
@@ -43,5 +43,8 @@ public interface BusinessKnowledgeService {
 	void refreshAllKnowledgeToVectorStore(String agentId) throws Exception;
 
 	void retryEmbedding(Long id);
+
+	/** 删除某个数据源下全部业务知识的向量（数据源删除前调用）。 */
+	void deleteVectorsByDatasource(Integer datasourceId);
 
 }

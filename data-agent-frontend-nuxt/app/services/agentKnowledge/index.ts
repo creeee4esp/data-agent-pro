@@ -52,8 +52,8 @@ export interface AgentKnowledge {
  * @description 知识库分页查询 DTO
  */
 export interface AgentKnowledgeQueryDTO {
-  /** 智能体 ID */
-  agentId: number;
+  /** 智能体 ID；不传查询全部智能体 */
+  agentId?: number;
   /** 标题关键词 */
   title?: string;
   /** 知识类型 */

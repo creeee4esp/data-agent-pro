@@ -108,28 +108,50 @@ public class AgentStartupInitialization implements ApplicationRunner, Disposable
 			return;
 		}
 		try {
-			// 按（智能体, 目标值）分组后批量更新，而不是每条知识发一次请求
-			Map<String, Map<Boolean, List<Object>>> businessGroups = new TreeMap<>();
+			// 按（智能体, 数据源, 目标值）分组后批量更新，把 recall 和 datasourceId 一起写回；未绑定行跳过
+			Map<BusinessSyncGroup, List<Object>> businessGroups = new TreeMap<>();
 			for (var knowledge : businessKnowledgeMapper.selectAll()) {
-				if (knowledge.getIsDeleted() != null && knowledge.getIsDeleted() == 1) {
+				if (knowledge.getIsDeleted() != null && knowledge.getIsDeleted() == 1
+						|| knowledge.getDatasourceId() == null) {
 					continue;
 				}
-				group(businessGroups, knowledge.getAgentId().toString(), isRecalled(knowledge.getIsRecall()),
-						knowledge.getId());
+				BusinessSyncGroup key = new BusinessSyncGroup(knowledge.getAgentId().toString(),
+						knowledge.getDatasourceId().toString(), isRecalled(knowledge.getIsRecall()));
+				businessGroups.computeIfAbsent(key, k -> new ArrayList<>()).add(knowledge.getId());
+			}
+			int updated = 0;
+			for (Map.Entry<BusinessSyncGroup, List<Object>> group : businessGroups.entrySet()) {
+				BusinessSyncGroup key = group.getKey();
+				updated += agentVectorStoreService.updateKnowledgeMetadata(key.agentId(),
+						DocumentMetadataConstant.BUSINESS_TERM, DocumentMetadataConstant.DB_BUSINESS_TERM_ID,
+						group.getValue(), Map.of(DocumentMetadataConstant.RECALL, key.recall(),
+								com.alibaba.cloud.ai.dataagent.constant.Constant.DATASOURCE_ID, key.datasourceId()));
 			}
 			Map<String, Map<Boolean, List<Object>>> agentKnowledgeGroups = new TreeMap<>();
 			for (var knowledge : agentKnowledgeMapper.selectForRecallSync()) {
 				group(agentKnowledgeGroups, knowledge.getAgentId().toString(), isRecalled(knowledge.getIsRecall()),
 						knowledge.getId());
 			}
-			int updated = syncGroups(businessGroups, DocumentMetadataConstant.BUSINESS_TERM,
-					DocumentMetadataConstant.DB_BUSINESS_TERM_ID)
-					+ syncGroups(agentKnowledgeGroups, DocumentMetadataConstant.AGENT_KNOWLEDGE,
-							DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID);
+			updated += syncGroups(agentKnowledgeGroups, DocumentMetadataConstant.AGENT_KNOWLEDGE,
+					DocumentMetadataConstant.DB_AGENT_KNOWLEDGE_ID);
 			log.info("Recall flags synced to vector store: {} documents updated", updated);
 		}
 		catch (RuntimeException e) {
 			log.warn("Failed to sync recall flags to vector store: {}", e.getMessage());
+		}
+	}
+
+	private record BusinessSyncGroup(String agentId, String datasourceId, boolean recall)
+			implements Comparable<BusinessSyncGroup> {
+
+		@Override
+		public int compareTo(BusinessSyncGroup other) {
+			int c = agentId.compareTo(other.agentId);
+			if (c != 0) {
+				return c;
+			}
+			c = datasourceId.compareTo(other.datasourceId);
+			return c != 0 ? c : Boolean.compare(recall, other.recall);
 		}
 	}
 

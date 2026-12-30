@@ -78,7 +78,7 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 		Assert.hasText(searchRequest.getDocVectorType(), "DocVectorType cannot be empty");
 
 		Filter.Expression filter = dynamicFilterService.buildDynamicFilter(searchRequest.getAgentId(),
-				searchRequest.getDocVectorType(), supportsMetadataUpdate());
+				searchRequest.getDocVectorType(), supportsMetadataUpdate(), searchRequest.getDatasourceId());
 		// 根据agentId vectorType找不到要 召回 的业务知识或者智能体知识
 		if (filter == null) {
 			log.warn(
@@ -224,14 +224,21 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 
 	@Override
 	public int updateRecallFlags(String agentId, String vectorType, String idKey, List<?> ids, boolean recall) {
+		return updateKnowledgeMetadata(agentId, vectorType, idKey, ids,
+				Map.of(DocumentMetadataConstant.RECALL, recall));
+	}
+
+	@Override
+	public int updateKnowledgeMetadata(String agentId, String vectorType, String idKey, List<?> ids,
+			Map<String, Object> changes) {
 		Assert.hasText(agentId, "AgentId cannot be empty.");
 		Assert.hasText(vectorType, "VectorType cannot be empty.");
 		Assert.hasText(idKey, "IdKey cannot be empty.");
+		Assert.notEmpty(changes, "Changes cannot be empty.");
 		if (ids == null || ids.isEmpty()) {
 			return 0;
 		}
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
-		Map<String, Object> changes = Map.of(DocumentMetadataConstant.RECALL, recall);
 		int updated = 0;
 		for (int from = 0; from < ids.size(); from += RECALL_SYNC_BATCH_SIZE) {
 			List<?> batch = ids.subList(from, Math.min(from + RECALL_SYNC_BATCH_SIZE, ids.size()));
@@ -240,15 +247,20 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 			for (int i = 1; i < batch.size(); i++) {
 				anyId = b.or(anyId, b.eq(idKey, batch.get(i)));
 			}
-			// 只改值不同的文档（包括还没有 recall 字段的旧文档），已一致的不重写
+			// 只改值不同的文档（包括还没有该字段的旧文档），已一致的不重写
+			FilterExpressionBuilder.Op pending = null;
+			for (Map.Entry<String, Object> change : changes.entrySet()) {
+				FilterExpressionBuilder.Op mismatch = b.ne(change.getKey(), change.getValue());
+				pending = pending == null ? mismatch : b.or(pending, mismatch);
+			}
 			Filter.Expression filter = b
 				.and(b.and(b.eq(Constant.AGENT_ID, agentId), b.eq(DocumentMetadataConstant.VECTOR_TYPE, vectorType)),
-						b.and(b.group(anyId), b.ne(DocumentMetadataConstant.RECALL, recall)))
+						b.and(b.group(anyId), b.group(pending)))
 				.build();
 			updated += metadataDocumentRetriever.updateMetadata(vectorStore, filter, changes);
 		}
-		log.info("Recall flag {} synced for {} {} items of agent {}: {} documents updated", recall, ids.size(),
-				vectorType, agentId, updated);
+		log.info("Metadata {} synced for {} {} items of agent {}: {} documents updated", changes, ids.size(), vectorType,
+				agentId, updated);
 		return updated;
 	}
 
@@ -356,19 +368,30 @@ public class AgentVectorStoreServiceImpl implements AgentVectorStoreService {
 
 	@Override
 	public List<Document> getDocumentsForAgent(String agentId, String query, String vectorType) {
-		// 使用全局默认配置
-		int defaultTopK = dataAgentProperties.getVectorStore().getDefaultTopkLimit();
-		double defaultThreshold = dataAgentProperties.getVectorStore().getDefaultSimilarityThreshold();
-
-		return getDocumentsForAgent(agentId, query, vectorType, defaultTopK, defaultThreshold);
+		return getDocumentsForAgent(agentId, query, vectorType, null);
 	}
 
 	@Override
 	public List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, int topK,
 			double threshold) {
+		return getDocumentsForAgent(agentId, query, vectorType, null, topK, threshold);
+	}
+
+	@Override
+	public List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, Integer datasourceId) {
+		// 使用全局默认配置
+		int defaultTopK = dataAgentProperties.getVectorStore().getDefaultTopkLimit();
+		double defaultThreshold = dataAgentProperties.getVectorStore().getDefaultSimilarityThreshold();
+		return getDocumentsForAgent(agentId, query, vectorType, datasourceId, defaultTopK, defaultThreshold);
+	}
+
+	@Override
+	public List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, Integer datasourceId,
+			int topK, double threshold) {
 		AgentSearchRequest searchRequest = AgentSearchRequest.builder()
 			.agentId(agentId)
 			.docVectorType(vectorType)
+			.datasourceId(datasourceId)
 			.query(query)
 			.topK(topK) // 使用传入的参数
 			.similarityThreshold(threshold) // 使用传入的参数

@@ -77,23 +77,23 @@ class DynamicFilterServiceTest {
 
 	@Test
 	void buildDynamicFilter_businessTerm_withValidIds_returnsFilterExpression() {
-		when(businessKnowledgeMapper.selectRecalledKnowledgeIds(anyLong())).thenReturn(List.of(10L, 20L));
+		when(businessKnowledgeMapper.selectRecalledKnowledgeIds(anyLong(), anyLong())).thenReturn(List.of(10L, 20L));
 
 		Filter.Expression result = dynamicFilterService.buildDynamicFilter("1",
-				DocumentMetadataConstant.BUSINESS_TERM);
+				DocumentMetadataConstant.BUSINESS_TERM, false, 3);
 
 		assertEquals(Filter.ExpressionType.AND, result.type());
 		assertFilterContains(result, "agentId", "1", "vectorType", DocumentMetadataConstant.BUSINESS_TERM,
 				DocumentMetadataConstant.DB_BUSINESS_TERM_ID, "[10, 20]");
-		verify(businessKnowledgeMapper).selectRecalledKnowledgeIds(1L);
+		verify(businessKnowledgeMapper).selectRecalledKnowledgeIds(1L, 3L);
 	}
 
 	@Test
 	void buildDynamicFilter_businessTerm_noValidIds_returnsNull() {
-		when(businessKnowledgeMapper.selectRecalledKnowledgeIds(anyLong())).thenReturn(new ArrayList<>());
+		when(businessKnowledgeMapper.selectRecalledKnowledgeIds(anyLong(), anyLong())).thenReturn(new ArrayList<>());
 
 		Filter.Expression result = dynamicFilterService.buildDynamicFilter("1",
-				DocumentMetadataConstant.BUSINESS_TERM);
+				DocumentMetadataConstant.BUSINESS_TERM, false, 3);
 
 		assertNull(result);
 	}
@@ -261,9 +261,10 @@ class DynamicFilterServiceTest {
 	@Test
 	void buildDynamicFilter_recallInMetadata_filtersOnRecallFieldWithoutQueryingMysql() {
 		Filter.Expression filter = dynamicFilterService.buildDynamicFilter("1", DocumentMetadataConstant.BUSINESS_TERM,
-				true);
+				true, 3);
 
 		assertTrue(filter.toString().contains(DocumentMetadataConstant.RECALL), filter.toString());
+		assertTrue(filter.toString().contains("datasourceId"), filter.toString());
 		org.mockito.Mockito.verifyNoInteractions(agentKnowledgeMapper, businessKnowledgeMapper);
 	}
 

@@ -42,6 +42,8 @@ public class BusinessKnowledgeVO {
 
 	private Long agentId;
 
+	private Long datasourceId;
+
 	@JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
 	private LocalDateTime createdTime;
 

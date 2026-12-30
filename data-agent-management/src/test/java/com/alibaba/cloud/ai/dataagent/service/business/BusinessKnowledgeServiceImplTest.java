@@ -23,6 +23,8 @@ import com.alibaba.cloud.ai.dataagent.dto.knowledge.businessknowledge.CreateBusi
 import com.alibaba.cloud.ai.dataagent.dto.knowledge.businessknowledge.UpdateBusinessKnowledgeDTO;
 import com.alibaba.cloud.ai.dataagent.entity.BusinessKnowledge;
 import com.alibaba.cloud.ai.dataagent.enums.EmbeddingStatus;
+import com.alibaba.cloud.ai.dataagent.entity.AgentDatasource;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.vo.BusinessKnowledgeVO;
@@ -47,6 +49,9 @@ class BusinessKnowledgeServiceImplTest {
 	private BusinessKnowledgeMapper businessKnowledgeMapper;
 
 	@Mock
+	private AgentDatasourceMapper agentDatasourceMapper;
+
+	@Mock
 	private AgentVectorStoreService agentVectorStoreService;
 
 	@Mock
@@ -64,6 +69,7 @@ class BusinessKnowledgeServiceImplTest {
 		testKnowledge = new BusinessKnowledge();
 		testKnowledge.setId(1L);
 		testKnowledge.setAgentId(100L);
+		testKnowledge.setDatasourceId(200L);
 		testKnowledge.setBusinessTerm("Revenue");
 		testKnowledge.setDescription("Total revenue");
 		testKnowledge.setIsRecall(1);
@@ -77,18 +83,18 @@ class BusinessKnowledgeServiceImplTest {
 
 	@Test
 	void getKnowledge_withResults() {
-		when(businessKnowledgeMapper.selectByAgentId(100L)).thenReturn(List.of(testKnowledge));
+		when(businessKnowledgeMapper.selectByAgentId(100L, null)).thenReturn(List.of(testKnowledge));
 		when(businessKnowledgeConverter.toVo(testKnowledge)).thenReturn(testVO);
 
-		List<BusinessKnowledgeVO> result = service.getKnowledge(100L);
+		List<BusinessKnowledgeVO> result = service.getKnowledge(100L, null);
 		assertEquals(1, result.size());
 		assertEquals("Revenue", result.get(0).getBusinessTerm());
 	}
 
 	@Test
 	void getKnowledge_empty() {
-		when(businessKnowledgeMapper.selectByAgentId(100L)).thenReturn(Collections.emptyList());
-		List<BusinessKnowledgeVO> result = service.getKnowledge(100L);
+		when(businessKnowledgeMapper.selectByAgentId(100L, null)).thenReturn(Collections.emptyList());
+		List<BusinessKnowledgeVO> result = service.getKnowledge(100L, null);
 		assertTrue(result.isEmpty());
 	}
 
@@ -110,17 +116,17 @@ class BusinessKnowledgeServiceImplTest {
 
 	@Test
 	void searchKnowledge_withResults() {
-		when(businessKnowledgeMapper.searchInAgent(100L, "rev")).thenReturn(List.of(testKnowledge));
+		when(businessKnowledgeMapper.searchInAgent(100L, null, "rev")).thenReturn(List.of(testKnowledge));
 		when(businessKnowledgeConverter.toVo(testKnowledge)).thenReturn(testVO);
 
-		List<BusinessKnowledgeVO> result = service.searchKnowledge(100L, "rev");
+		List<BusinessKnowledgeVO> result = service.searchKnowledge(100L, null, "rev");
 		assertEquals(1, result.size());
 	}
 
 	@Test
 	void searchKnowledge_empty() {
-		when(businessKnowledgeMapper.searchInAgent(100L, "xyz")).thenReturn(Collections.emptyList());
-		List<BusinessKnowledgeVO> result = service.searchKnowledge(100L, "xyz");
+		when(businessKnowledgeMapper.searchInAgent(100L, null, "xyz")).thenReturn(Collections.emptyList());
+		List<BusinessKnowledgeVO> result = service.searchKnowledge(100L, null, "xyz");
 		assertTrue(result.isEmpty());
 	}
 
@@ -144,9 +150,13 @@ class BusinessKnowledgeServiceImplTest {
 	@Test
 	void addKnowledge_success() {
 		CreateBusinessKnowledgeDTO dto = new CreateBusinessKnowledgeDTO();
+		dto.setAgentId(100L);
+		dto.setDatasourceId(200L);
+		when(agentDatasourceMapper.selectByAgentIdAndDatasourceId(100L, 200)).thenReturn(new AgentDatasource());
 		BusinessKnowledge entity = new BusinessKnowledge();
 		entity.setId(2L);
 		entity.setAgentId(100L);
+		entity.setDatasourceId(200L);
 
 		when(businessKnowledgeConverter.toEntityForCreate(dto)).thenReturn(entity);
 		when(businessKnowledgeMapper.insert(entity)).thenReturn(1);
@@ -160,8 +170,12 @@ class BusinessKnowledgeServiceImplTest {
 	@Test
 	void addKnowledge_insertFails() {
 		CreateBusinessKnowledgeDTO dto = new CreateBusinessKnowledgeDTO();
+		dto.setAgentId(100L);
+		dto.setDatasourceId(200L);
+		when(agentDatasourceMapper.selectByAgentIdAndDatasourceId(100L, 200)).thenReturn(new AgentDatasource());
 		BusinessKnowledge entity = new BusinessKnowledge();
 		entity.setAgentId(100L);
+		entity.setDatasourceId(200L);
 
 		when(businessKnowledgeConverter.toEntityForCreate(dto)).thenReturn(entity);
 		when(businessKnowledgeMapper.insert(entity)).thenReturn(0);
@@ -172,9 +186,13 @@ class BusinessKnowledgeServiceImplTest {
 	@Test
 	void addKnowledge_vectorStoreFails_setsFailedStatus() {
 		CreateBusinessKnowledgeDTO dto = new CreateBusinessKnowledgeDTO();
+		dto.setAgentId(100L);
+		dto.setDatasourceId(200L);
+		when(agentDatasourceMapper.selectByAgentIdAndDatasourceId(100L, 200)).thenReturn(new AgentDatasource());
 		BusinessKnowledge entity = new BusinessKnowledge();
 		entity.setId(2L);
 		entity.setAgentId(100L);
+		entity.setDatasourceId(200L);
 
 		when(businessKnowledgeConverter.toEntityForCreate(dto)).thenReturn(entity);
 		when(businessKnowledgeMapper.insert(entity)).thenReturn(1);
@@ -296,6 +314,7 @@ class BusinessKnowledgeServiceImplTest {
 		BusinessKnowledge knowledge = new BusinessKnowledge();
 		knowledge.setId(5L);
 		knowledge.setAgentId(1L);
+		knowledge.setDatasourceId(300L);
 		when(businessKnowledgeMapper.selectById(5L)).thenReturn(knowledge);
 		when(agentVectorStoreService.supportsMetadataUpdate()).thenReturn(true);
 
@@ -304,7 +323,7 @@ class BusinessKnowledgeServiceImplTest {
 		verify(agentVectorStoreService).updateMetadata(
 				Map.of(Constant.AGENT_ID, "1", DocumentMetadataConstant.VECTOR_TYPE,
 						DocumentMetadataConstant.BUSINESS_TERM, DocumentMetadataConstant.DB_BUSINESS_TERM_ID, 5L),
-				Map.of(DocumentMetadataConstant.RECALL, false));
+				Map.of(DocumentMetadataConstant.RECALL, false, Constant.DATASOURCE_ID, "300"));
 	}
 
 	@Test
@@ -312,9 +331,10 @@ class BusinessKnowledgeServiceImplTest {
 		BusinessKnowledge off = new BusinessKnowledge();
 		off.setId(2L);
 		off.setAgentId(100L);
+		off.setDatasourceId(200L);
 		off.setBusinessTerm("GMV");
 		off.setIsRecall(0);
-		when(businessKnowledgeMapper.selectByAgentId(100L)).thenReturn(List.of(testKnowledge, off));
+		when(businessKnowledgeMapper.selectByAgentId(100L, null)).thenReturn(List.of(testKnowledge, off));
 
 		service.refreshAllKnowledgeToVectorStore("100");
 

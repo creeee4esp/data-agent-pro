@@ -46,6 +46,8 @@ public class BusinessKnowledge {
 
 	private Long agentId; // Associated agent ID
 
+	private Long datasourceId; // 所属数据源ID；旧数据未绑定时为 null
+
 	@JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
 	private LocalDateTime createdTime;
 

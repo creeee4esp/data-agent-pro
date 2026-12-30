@@ -20,6 +20,7 @@ import com.alibaba.cloud.ai.dataagent.enums.KnowledgeType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
 import com.alibaba.cloud.ai.dataagent.dto.prompt.EvidenceQueryRewriteDTO;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.prompt.PromptHelper;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeRetriever;
@@ -60,6 +61,8 @@ public class EvidenceRecallNode implements NodeAction {
 	private final AgentKnowledgeMapper agentKnowledgeMapper;
 
 	private final AgentKnowledgeRetriever agentKnowledgeRetriever;
+
+	private final AgentDatasourceMapper agentDatasourceMapper;
 
 	@Override
 	public Map<String, Object> apply(OverAllState state) throws Exception {
@@ -115,7 +118,9 @@ public class EvidenceRecallNode implements NodeAction {
 			outputRewrittenQuery(standaloneQuery, sink);
 
 			// 获取业务知识和智能体知识文档
-			DocumentRetrievalResult retrievalResult = retrieveDocuments(agentId, standaloneQuery);
+			Integer activeDatasourceId = agentDatasourceMapper
+				.selectActiveDatasourceIdByAgentId(Long.valueOf(agentId));
+			DocumentRetrievalResult retrievalResult = retrieveDocuments(agentId, standaloneQuery, activeDatasourceId);
 
 			// 检查是否有证据文档
 			if (retrievalResult.allDocuments().isEmpty()) {
@@ -151,14 +156,16 @@ public class EvidenceRecallNode implements NodeAction {
 		sink.tryEmitNext("正在获取证据...");
 	}
 
-	private DocumentRetrievalResult retrieveDocuments(String agentId, String standaloneQuery) {
-		// 获取业务知识文档
-		List<Document> businessTermDocuments = retrieveDocuments(agentId, standaloneQuery,
-				DocumentMetadataConstant.BUSINESS_TERM);
+	private DocumentRetrievalResult retrieveDocuments(String agentId, String standaloneQuery,
+			Integer activeDatasourceId) {
+		// 业务知识只召回当前启用数据源；无启用数据源时跳过，不影响智能体知识
+		List<Document> businessTermDocuments = activeDatasourceId == null ? List.of()
+				: retrieveDocuments(agentId, standaloneQuery, DocumentMetadataConstant.BUSINESS_TERM,
+						activeDatasourceId);
 
 		// 获取智能体知识文档
 		List<Document> agentKnowledgeDocuments = retrieveDocuments(agentId, standaloneQuery,
-				DocumentMetadataConstant.AGENT_KNOWLEDGE);
+				DocumentMetadataConstant.AGENT_KNOWLEDGE, null);
 
 		// 合并所有证据文档
 		List<Document> allDocuments = new ArrayList<>();
@@ -174,12 +181,13 @@ public class EvidenceRecallNode implements NodeAction {
 		return new DocumentRetrievalResult(businessTermDocuments, agentKnowledgeDocuments, allDocuments);
 	}
 
-	private List<Document> retrieveDocuments(String agentId, String standaloneQuery, String vectorType) {
+	private List<Document> retrieveDocuments(String agentId, String standaloneQuery, String vectorType,
+			Integer datasourceId) {
 		try {
 			// 智能体知识：父子分块的子块展开成父块；没有父子分块时与原来一样取前 topK 条
 			List<Document> documents = DocumentMetadataConstant.AGENT_KNOWLEDGE.equals(vectorType)
 					? agentKnowledgeRetriever.retrieve(agentId, standaloneQuery)
-					: vectorStoreService.getDocumentsForAgent(agentId, standaloneQuery, vectorType);
+					: vectorStoreService.getDocumentsForAgent(agentId, standaloneQuery, vectorType, datasourceId);
 			return documents == null ? List.of() : List.copyOf(documents);
 		}
 		catch (Exception e) {

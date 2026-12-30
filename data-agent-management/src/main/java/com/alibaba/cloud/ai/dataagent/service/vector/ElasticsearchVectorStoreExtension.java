@@ -31,6 +31,11 @@ import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
+import co.elastic.clients.transport.rest_client.RestClientTransport;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.elasticsearch.client.Request;
+import org.elasticsearch.client.Response;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.elasticsearch.ElasticsearchAiSearchFilterExpressionConverter;
@@ -43,6 +48,8 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 	/** 只改 metadata 里给定的键：ctx._source.metadata[key] = value。 */
 	private static final String UPDATE_SCRIPT = "for (entry in params.changes.entrySet()) "
 			+ "{ ctx._source.metadata[entry.getKey()] = entry.getValue(); }";
+
+	private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
 	/**
 	 * 修正 Spring AI 1.1.2 对"不等于"的转换：原实现生成 {@code metadata.key: NOT value}，query_string
@@ -150,7 +157,7 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 		List<Document> documents = new ArrayList<>();
 		String pitId = null;
 		try {
-			pitId = client.openPointInTime(p -> p.index(index).keepAlive(t -> t.time("2m"))).id();
+			pitId = openPointInTime(client, index);
 			List<FieldValue> after = null;
 			while (true) {
 				final String pit = pitId;
@@ -186,9 +193,8 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 		}
 		finally {
 			if (pitId != null) {
-				final String pit = pitId;
 				try {
-					client.closePointInTime(c -> c.id(pit));
+					closePointInTime(client, pitId);
 				}
 				catch (IOException | RuntimeException ignored) {
 					// point in time 到期后会自动释放
@@ -231,6 +237,35 @@ class ElasticsearchVectorStoreExtension implements VectorStoreExtension {
 		catch (IOException ex) {
 			throw new IllegalStateException("Elasticsearch metadata update failed", ex);
 		}
+	}
+
+	/**
+	 * 用低层 REST 打开/关闭 PIT：新版客户端要求响应带 {@code shards} 字段，ES 8.12 及更早的
+	 * {@code _pit} 响应只有 {@code id}，走 typed API 会反序列化失败。
+	 */
+	private static String openPointInTime(ElasticsearchClient client, String index) throws IOException {
+		if (client._transport() instanceof RestClientTransport restTransport) {
+			Request request = new Request("POST", "/" + index + "/_pit");
+			request.addParameter("keep_alive", "2m");
+			Response response = restTransport.restClient().performRequest(request);
+			JsonNode body = OBJECT_MAPPER.readTree(response.getEntity().getContent());
+			String id = body.path("id").asText(null);
+			if (id == null || id.isEmpty()) {
+				throw new IllegalStateException("Elasticsearch open point in time returned no id");
+			}
+			return id;
+		}
+		return client.openPointInTime(p -> p.index(index).keepAlive(t -> t.time("2m"))).id();
+	}
+
+	private static void closePointInTime(ElasticsearchClient client, String pitId) throws IOException {
+		if (client._transport() instanceof RestClientTransport restTransport) {
+			Request request = new Request("DELETE", "/_pit");
+			request.setJsonEntity(OBJECT_MAPPER.writeValueAsString(Map.of("id", pitId)));
+			restTransport.restClient().performRequest(request);
+			return;
+		}
+		client.closePointInTime(c -> c.id(pitId));
 	}
 
 	private static ElasticsearchClient client(ElasticsearchVectorStore store) {

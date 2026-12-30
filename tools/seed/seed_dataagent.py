@@ -166,6 +166,9 @@ def read_jsonl(name):
 
 
 def step_business():
+    ds = find_datasource()
+    if ds is None:
+        raise RuntimeError("datasource not found, run the 'datasource' step first")
     existing = {k["businessTerm"] for k in data_of(call("GET", f"/api/business-knowledge?agentId={AGENT_ID}"))}
     added = 0
     for b in read_jsonl("business.jsonl"):
@@ -173,7 +176,8 @@ def step_business():
             continue
         call("POST", "/api/business-knowledge", {
             "businessTerm": b["businessTerm"], "description": b["description"],
-            "synonyms": ",".join(b.get("synonyms") or []), "isRecall": True, "agentId": AGENT_ID})
+            "synonyms": ",".join(b.get("synonyms") or []), "isRecall": True, "agentId": AGENT_ID,
+            "datasourceId": ds["id"]})
         added += 1
     print("business knowledge added:", added, "already present:", len(existing))
 

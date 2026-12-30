@@ -152,6 +152,7 @@ class DocumentConverterUtilTest {
 		BusinessKnowledge bk = new BusinessKnowledge();
 		bk.setId(1L);
 		bk.setAgentId(10L);
+		bk.setDatasourceId(3L);
 		bk.setBusinessTerm("GMV");
 		bk.setDescription("Gross Merchandise Value");
 		bk.setSynonyms("总交易额");
@@ -162,6 +163,21 @@ class DocumentConverterUtilTest {
 		assertTrue(doc.getText().contains("Gross Merchandise Value"));
 		assertEquals(DocumentMetadataConstant.BUSINESS_TERM,
 				doc.getMetadata().get(DocumentMetadataConstant.VECTOR_TYPE));
+		assertEquals("3", doc.getMetadata().get("datasourceId"));
+	}
+
+	@Test
+	void testConvertUnboundBusinessKnowledgeOmitsDatasourceId() {
+		BusinessKnowledge bk = new BusinessKnowledge();
+		bk.setId(2L);
+		bk.setAgentId(10L);
+		bk.setBusinessTerm("ROI");
+		bk.setDescription("Return on Investment");
+		bk.setSynonyms("回报率");
+
+		Document doc = DocumentConverterUtil.convertBusinessKnowledgeToDocument(bk);
+
+		assertFalse(doc.getMetadata().containsKey("datasourceId"));
 	}
 
 	@Test

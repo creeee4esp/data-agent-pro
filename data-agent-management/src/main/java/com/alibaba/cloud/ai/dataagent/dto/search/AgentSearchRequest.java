@@ -29,6 +29,8 @@ public class AgentSearchRequest implements java.io.Serializable {
 
 	private String docVectorType;
 
+	private Integer datasourceId;
+
 	@Builder.Default
 	private Double similarityThreshold = 0.2;
 

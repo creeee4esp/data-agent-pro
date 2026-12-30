@@ -78,7 +78,7 @@ class AgentVectorStoreServiceImplTest {
 
 	@Test
 	void search_nullFilter_returnsEmpty() {
-		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false)).thenReturn(null);
+		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false, null)).thenReturn(null);
 
 		AgentSearchRequest request = AgentSearchRequest.builder()
 			.agentId("1")
@@ -96,7 +96,7 @@ class AgentVectorStoreServiceImplTest {
 	void search_withFilter_delegatesToVectorStore() {
 		FilterExpressionBuilder b = new FilterExpressionBuilder();
 		Filter.Expression filter = b.eq("agentId", "1").build();
-		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false)).thenReturn(filter);
+		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false, null)).thenReturn(filter);
 		when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
 		AgentSearchRequest request = AgentSearchRequest.builder()
@@ -205,7 +205,7 @@ class AgentVectorStoreServiceImplTest {
 
 	@Test
 	void getDocumentsForAgent_defaultParams() {
-		when(dynamicFilterService.buildDynamicFilter(anyString(), anyString(), anyBoolean())).thenReturn(null);
+		when(dynamicFilterService.buildDynamicFilter(anyString(), anyString(), anyBoolean(), isNull())).thenReturn(null);
 
 		List<Document> result = service.getDocumentsForAgent("1", "query", "KNOWLEDGE");
 		assertTrue(result.isEmpty());
@@ -213,7 +213,7 @@ class AgentVectorStoreServiceImplTest {
 
 	@Test
 	void getDocumentsForAgent_customParams() {
-		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false)).thenReturn(null);
+		when(dynamicFilterService.buildDynamicFilter("1", "KNOWLEDGE", false, null)).thenReturn(null);
 
 		List<Document> result = service.getDocumentsForAgent("1", "query", "KNOWLEDGE", 5, 0.8);
 		assertTrue(result.isEmpty());

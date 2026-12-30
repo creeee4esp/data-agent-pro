@@ -22,6 +22,30 @@ CREATE TABLE IF NOT EXISTS agent (
     INDEX idx_admin_id (admin_id)
     ) ENGINE = InnoDB COMMENT = '智能体表';
 
+-- 数据源表（放在业务知识表之前，业务知识的外键引用它）
+CREATE TABLE IF NOT EXISTS datasource (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(255) NOT NULL COMMENT '数据源名称',
+  type VARCHAR(50) NOT NULL COMMENT '数据源类型：mysql, postgresql',
+  host VARCHAR(255) NOT NULL COMMENT '主机地址',
+  port INT NOT NULL COMMENT '端口号',
+  database_name VARCHAR(255) NOT NULL COMMENT '数据库名称',
+  username VARCHAR(255) NOT NULL COMMENT '用户名',
+  password VARCHAR(255) NOT NULL COMMENT '密码（加密存储）',
+  connection_url VARCHAR(1000) COMMENT '完整连接URL',
+  status VARCHAR(50) DEFAULT 'inactive' COMMENT '状态：active-启用，inactive-禁用',
+  test_status VARCHAR(50) DEFAULT 'unknown' COMMENT '连接测试状态：success-成功，failed-失败，unknown-未知',
+  description TEXT COMMENT '描述',
+  creator_id BIGINT COMMENT '创建者ID',
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  INDEX idx_name (name),
+  INDEX idx_type (type),
+  INDEX idx_status (status),
+  INDEX idx_creator_id (creator_id)
+) ENGINE = InnoDB COMMENT = '数据源表';
+
 -- 业务知识表
 CREATE TABLE IF NOT EXISTS business_knowledge (
   id INT NOT NULL AUTO_INCREMENT,
@@ -30,6 +54,7 @@ CREATE TABLE IF NOT EXISTS business_knowledge (
   synonyms TEXT COMMENT '同义词，逗号分隔',
   is_recall INT DEFAULT 1 COMMENT '是否召回：0-不召回，1-召回',
   agent_id INT NOT NULL COMMENT '关联的智能体ID',
+  datasource_id INT DEFAULT NULL COMMENT '所属数据源ID；历史未绑定行为 NULL',
   created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   embedding_status VARCHAR(20) DEFAULT NULL COMMENT '向量化状态：PENDING待处理，PROCESSING处理中，COMPLETED已完成，FAILED失败',
@@ -38,10 +63,13 @@ CREATE TABLE IF NOT EXISTS business_knowledge (
   PRIMARY KEY (id),
   INDEX idx_business_term (business_term),
   INDEX idx_agent_id (agent_id),
+  INDEX idx_business_knowledge_agent_ds (agent_id, datasource_id),
+  INDEX idx_business_knowledge_datasource (datasource_id),
   INDEX idx_is_recall (is_recall),
   INDEX idx_embedding_status (embedding_status),
   INDEX idx_is_deleted (is_deleted),
-  FOREIGN KEY (agent_id) REFERENCES agent(id) ON DELETE CASCADE
+  FOREIGN KEY (agent_id) REFERENCES agent(id) ON DELETE CASCADE,
+  CONSTRAINT fk_business_knowledge_datasource FOREIGN KEY (datasource_id) REFERENCES datasource(id) ON DELETE CASCADE
 ) ENGINE = InnoDB COMMENT = '业务知识表';
 
 -- 语义模型表
@@ -92,30 +120,6 @@ CREATE TABLE IF NOT EXISTS `agent_knowledge` (
   KEY `idx_is_deleted` (`is_deleted`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=18 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin ROW_FORMAT=DYNAMIC COMMENT='智能体知识源管理表 (支持文档、QA、FAQ)';
 
-
--- 数据源表
-CREATE TABLE IF NOT EXISTS datasource (
-  id INT NOT NULL AUTO_INCREMENT,
-  name VARCHAR(255) NOT NULL COMMENT '数据源名称',
-  type VARCHAR(50) NOT NULL COMMENT '数据源类型：mysql, postgresql',
-  host VARCHAR(255) NOT NULL COMMENT '主机地址',
-  port INT NOT NULL COMMENT '端口号',
-  database_name VARCHAR(255) NOT NULL COMMENT '数据库名称',
-  username VARCHAR(255) NOT NULL COMMENT '用户名',
-  password VARCHAR(255) NOT NULL COMMENT '密码（加密存储）',
-  connection_url VARCHAR(1000) COMMENT '完整连接URL',
-  status VARCHAR(50) DEFAULT 'inactive' COMMENT '状态：active-启用，inactive-禁用',
-  test_status VARCHAR(50) DEFAULT 'unknown' COMMENT '连接测试状态：success-成功，failed-失败，unknown-未知',
-  description TEXT COMMENT '描述',
-  creator_id BIGINT COMMENT '创建者ID',
-  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (id),
-  INDEX idx_name (name),
-  INDEX idx_type (type),
-  INDEX idx_status (status),
-  INDEX idx_creator_id (creator_id)
-) ENGINE = InnoDB COMMENT = '数据源表';
 
 -- 智能体数据源关联表
 CREATE TABLE IF NOT EXISTS agent_datasource (

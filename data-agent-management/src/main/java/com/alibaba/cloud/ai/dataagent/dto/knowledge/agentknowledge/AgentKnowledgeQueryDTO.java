@@ -30,9 +30,9 @@ import lombok.NoArgsConstructor;
 public class AgentKnowledgeQueryDTO {
 
 	/**
-	 * 智能体ID（必填）
+	 * 智能体ID（可选）；不传时查询全部智能体
 	 */
-	@NotNull(message = "agentId不能为空")
+	@Min(value = 1, message = "agentId不能小于1")
 	private Integer agentId;
 
 	/**

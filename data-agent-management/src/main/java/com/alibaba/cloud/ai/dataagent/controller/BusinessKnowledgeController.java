@@ -39,15 +39,16 @@ public class BusinessKnowledgeController {
 
 	@GetMapping
 	public ApiResponse<List<BusinessKnowledgeVO>> list(@RequestParam(value = "agentId") String agentIdStr,
+			@RequestParam(value = "datasourceId", required = false) Long datasourceId,
 			@RequestParam(value = "keyword", required = false) String keyword) {
 		List<BusinessKnowledgeVO> result;
 		Long agentId = Long.parseLong(agentIdStr);
 
 		if (StringUtils.hasText(keyword)) {
-			result = businessKnowledgeService.searchKnowledge(agentId, keyword);
+			result = businessKnowledgeService.searchKnowledge(agentId, datasourceId, keyword);
 		}
 		else {
-			result = businessKnowledgeService.getKnowledge(agentId);
+			result = businessKnowledgeService.getKnowledge(agentId, datasourceId);
 		}
 		return ApiResponse.success("success list businessKnowledge", result);
 	}

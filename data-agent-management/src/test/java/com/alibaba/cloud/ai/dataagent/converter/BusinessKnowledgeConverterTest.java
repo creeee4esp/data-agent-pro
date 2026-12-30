@@ -39,6 +39,7 @@ class BusinessKnowledgeConverterTest {
 			.synonyms("sales,revenue")
 			.isRecall(1)
 			.agentId(10L)
+			.datasourceId(3L)
 			.createdTime(now)
 			.updatedTime(now)
 			.embeddingStatus(EmbeddingStatus.COMPLETED)
@@ -53,6 +54,7 @@ class BusinessKnowledgeConverterTest {
 		assertEquals("sales,revenue", vo.getSynonyms());
 		assertTrue(vo.getIsRecall());
 		assertEquals(10L, vo.getAgentId());
+		assertEquals(3L, vo.getDatasourceId());
 		assertEquals(now, vo.getCreatedTime());
 		assertEquals(now, vo.getUpdatedTime());
 		assertEquals("COMPLETED", vo.getEmbeddingStatus());
@@ -100,6 +102,7 @@ class BusinessKnowledgeConverterTest {
 			.synonyms("active users,daily users")
 			.isRecall(true)
 			.agentId(5L)
+			.datasourceId(3L)
 			.build();
 
 		BusinessKnowledge entity = converter.toEntityForCreate(dto);
@@ -108,6 +111,7 @@ class BusinessKnowledgeConverterTest {
 		assertEquals("Daily Active Users", entity.getDescription());
 		assertEquals("active users,daily users", entity.getSynonyms());
 		assertEquals(5L, entity.getAgentId());
+		assertEquals(3L, entity.getDatasourceId());
 		assertEquals(1, entity.getIsRecall());
 		assertEquals(0, entity.getIsDeleted());
 		assertEquals(EmbeddingStatus.PROCESSING, entity.getEmbeddingStatus());

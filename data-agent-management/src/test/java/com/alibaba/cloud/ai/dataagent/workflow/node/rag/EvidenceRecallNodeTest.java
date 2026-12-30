@@ -36,6 +36,7 @@ import org.springframework.ai.document.Document;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.entity.AgentKnowledge;
 import com.alibaba.cloud.ai.dataagent.enums.KnowledgeType;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.AgentKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.service.knowledge.AgentKnowledgeRetriever;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
@@ -72,13 +73,16 @@ class EvidenceRecallNodeTest {
 	@Mock
 	private AgentKnowledgeRetriever agentKnowledgeRetriever;
 
+	@Mock
+	private AgentDatasourceMapper agentDatasourceMapper;
+
 	private EvidenceRecallNode evidenceRecallNode;
 
 	@BeforeEach
 	void setUp() {
 		jsonParseUtil = new JsonParseUtil(llmService);
 		evidenceRecallNode = new EvidenceRecallNode(llmService, vectorStoreService, jsonParseUtil, agentKnowledgeMapper,
-				agentKnowledgeRetriever);
+				agentKnowledgeRetriever, agentDatasourceMapper);
 	}
 
 	private OverAllState createTestState() {
@@ -114,9 +118,11 @@ class EvidenceRecallNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
 
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
 		List<Document> businessDocs = List.of(createBusinessTermDocument("销售额=sum(order_amount)"));
 		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(),
-				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM)))
+				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(businessDocs);
 		when(agentKnowledgeRetriever.retrieve(anyString(), anyString())).thenReturn(new ArrayList<>());
 
@@ -142,8 +148,10 @@ class EvidenceRecallNodeTest {
 		knowledge.setTitle("PV定义");
 		knowledge.setContent("PV是Page View的缩写");
 
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
 		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(),
-				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM)))
+				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(businessDocs);
 		when(agentKnowledgeRetriever.retrieve(anyString(), anyString())).thenReturn(knowledgeDocs);
 		when(agentKnowledgeMapper.selectById(1)).thenReturn(knowledge);
@@ -169,8 +177,10 @@ class EvidenceRecallNodeTest {
 		knowledge.setTitle("退款FAQ");
 		knowledge.setContent("只统计已入库退货");
 
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
 		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(),
-				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM)))
+				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(new ArrayList<>());
 		when(agentKnowledgeRetriever.retrieve(anyString(), anyString())).thenReturn(List.of(faqDoc));
 		when(agentKnowledgeMapper.selectById(2)).thenReturn(knowledge);
@@ -195,8 +205,10 @@ class EvidenceRecallNodeTest {
 		knowledge.setSourceFilename("销售数据.md");
 		knowledge.setContent("详细报告内容");
 
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
 		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(),
-				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM)))
+				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(new ArrayList<>());
 		when(agentKnowledgeRetriever.retrieve(anyString(), anyString())).thenReturn(List.of(docKnowledge));
 		when(agentKnowledgeMapper.selectById(3)).thenReturn(knowledge);
@@ -224,7 +236,9 @@ class EvidenceRecallNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
 
-		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString()))
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
+		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString(),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenThrow(new RuntimeException("Vector store connection failed"));
 
 		NodeExecution execution = execute(evidenceRecallNode.apply(state), EVIDENCE);
@@ -252,7 +266,9 @@ class EvidenceRecallNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
 
-		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString()))
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
+		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString(),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(new ArrayList<>());
 
 		NodeExecution execution = execute(evidenceRecallNode.apply(state), EVIDENCE);
@@ -268,7 +284,9 @@ class EvidenceRecallNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
 
-		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString()))
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
+		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(), anyString(),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(new ArrayList<>());
 
 		NodeExecution execution = execute(evidenceRecallNode.apply(state), EVIDENCE);
@@ -286,9 +304,11 @@ class EvidenceRecallNodeTest {
 		when(llmService.callUser(anyString()))
 			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
 
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(3);
 		List<Document> businessDocs = List.of(createBusinessTermDocument("GMV=总成交额"));
 		when(vectorStoreService.getDocumentsForAgent(anyString(), anyString(),
-				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM)))
+				org.mockito.ArgumentMatchers.eq(DocumentMetadataConstant.BUSINESS_TERM),
+				org.mockito.ArgumentMatchers.eq(3)))
 			.thenReturn(businessDocs);
 		when(agentKnowledgeRetriever.retrieve(anyString(), anyString()))
 			.thenThrow(new RuntimeException("Partial vector store failure"));
@@ -297,4 +317,25 @@ class EvidenceRecallNodeTest {
 		assertTrue(execution.finalResult().get(EVIDENCE).toString().contains("GMV=总成交额"));
 	}
 
+
+	@Test
+	void apply_noActiveDatasource_skipsBusinessKnowledgeKeepsAgentKnowledge() throws Exception {
+		OverAllState state = createTestState();
+		setupBasicState(state);
+		when(llmService.callUser(anyString()))
+			.thenReturn(Flux.just(ChatResponseUtil.createPureResponse(LLM_REWRITE_RESPONSE)));
+		when(agentDatasourceMapper.selectActiveDatasourceIdByAgentId(1L)).thenReturn(null);
+		when(agentKnowledgeRetriever.retrieve(anyString(), anyString())).thenReturn(List.of(
+				createAgentKnowledgeDocument("退款怎么算", 2, KnowledgeType.FAQ.getCode())));
+		AgentKnowledge knowledge = new AgentKnowledge();
+		knowledge.setId(2);
+		knowledge.setTitle("退款FAQ");
+		knowledge.setContent("只统计已入库退货");
+		when(agentKnowledgeMapper.selectById(2)).thenReturn(knowledge);
+
+		NodeExecution execution = execute(evidenceRecallNode.apply(state), EVIDENCE);
+		assertTrue(execution.finalResult().get(EVIDENCE).toString().contains("只统计已入库退货"));
+		verify(vectorStoreService, never()).getDocumentsForAgent(anyString(), anyString(), anyString(),
+				org.mockito.ArgumentMatchers.any());
+	}
 }

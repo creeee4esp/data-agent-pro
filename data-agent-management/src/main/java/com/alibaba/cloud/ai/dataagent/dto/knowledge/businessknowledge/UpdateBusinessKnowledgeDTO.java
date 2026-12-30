@@ -40,4 +40,7 @@ public class UpdateBusinessKnowledgeDTO {
 	@NotNull(message = "Agent ID cannot be Null")
 	private Long agentId;
 
+	// 可选：不传保持原数据源；传了可迁移到同智能体关联的其他数据源
+	private Long datasourceId;
+
 }

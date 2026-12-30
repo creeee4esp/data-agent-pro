@@ -51,6 +51,12 @@ public interface AgentVectorStoreService {
 
 	List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, int topK, double threshold);
 
+	/** 带数据源的检索：业务知识必须传 datasourceId，智能体知识忽略该参数。 */
+	List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, Integer datasourceId);
+
+	List<Document> getDocumentsForAgent(String agentId, String query, String vectorType, Integer datasourceId, int topK,
+			double threshold);
+
 	/**
 	 * Execute a semantic search with an already-built metadata filter.
 	 */
@@ -133,5 +139,11 @@ public interface AgentVectorStoreService {
 	 * @return 实际改写的文档数
 	 */
 	int updateRecallFlags(String agentId, String vectorType, String idKey, List<?> ids, boolean recall);
+
+	/**
+	 * 按 id 批量合并知识文档的 metadata（只改给定键，不重算向量）；值与现有 metadata 都一致的文档跳过。
+	 */
+	int updateKnowledgeMetadata(String agentId, String vectorType, String idKey, List<?> ids,
+			Map<String, Object> changes);
 
 }

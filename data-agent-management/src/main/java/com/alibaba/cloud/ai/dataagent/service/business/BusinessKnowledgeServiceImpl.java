@@ -23,6 +23,7 @@ import com.alibaba.cloud.ai.dataagent.converter.BusinessKnowledgeConverter;
 import com.alibaba.cloud.ai.dataagent.dto.knowledge.businessknowledge.CreateBusinessKnowledgeDTO;
 import com.alibaba.cloud.ai.dataagent.dto.knowledge.businessknowledge.UpdateBusinessKnowledgeDTO;
 import com.alibaba.cloud.ai.dataagent.entity.BusinessKnowledge;
+import com.alibaba.cloud.ai.dataagent.mapper.AgentDatasourceMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.BusinessKnowledgeMapper;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.vo.BusinessKnowledgeVO;
@@ -46,13 +47,15 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 
 	private final BusinessKnowledgeMapper businessKnowledgeMapper;
 
+	private final AgentDatasourceMapper agentDatasourceMapper;
+
 	private final AgentVectorStoreService agentVectorStoreService;
 
 	private final BusinessKnowledgeConverter businessKnowledgeConverter;
 
 	@Override
-	public List<BusinessKnowledgeVO> getKnowledge(Long agentId) {
-		List<BusinessKnowledge> businessKnowledges = businessKnowledgeMapper.selectByAgentId(agentId);
+	public List<BusinessKnowledgeVO> getKnowledge(Long agentId, Long datasourceId) {
+		List<BusinessKnowledge> businessKnowledges = businessKnowledgeMapper.selectByAgentId(agentId, datasourceId);
 		if (CollectionUtils.isEmpty(businessKnowledges)) {
 			return Collections.emptyList();
 		}
@@ -69,8 +72,9 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 	}
 
 	@Override
-	public List<BusinessKnowledgeVO> searchKnowledge(Long agentId, String keyword) {
-		List<BusinessKnowledge> businessKnowledges = businessKnowledgeMapper.searchInAgent(agentId, keyword);
+	public List<BusinessKnowledgeVO> searchKnowledge(Long agentId, Long datasourceId, String keyword) {
+		List<BusinessKnowledge> businessKnowledges = businessKnowledgeMapper.searchInAgent(agentId, datasourceId,
+				keyword);
 		if (CollectionUtils.isEmpty(businessKnowledges)) {
 			return Collections.emptyList();
 		}
@@ -89,6 +93,7 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public BusinessKnowledgeVO addKnowledge(CreateBusinessKnowledgeDTO knowledgeDTO) {
+		validateDatasource(knowledgeDTO.getAgentId(), knowledgeDTO.getDatasourceId());
 		BusinessKnowledge entity = businessKnowledgeConverter.toEntityForCreate(knowledgeDTO);
 
 		// 插入数据库
@@ -121,7 +126,17 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 		if (knowledge == null) {
 			throw new RuntimeException("Knowledge not found with id: " + id);
 		}
-		// 更新属性
+		// 更新属性；agent 不允许改，datasource 可以换到同智能体关联的其他数据源
+		if (knowledgeDTO.getAgentId() != null && !knowledgeDTO.getAgentId().equals(knowledge.getAgentId())) {
+			throw new IllegalArgumentException("不能修改智能体归属");
+		}
+		if (knowledgeDTO.getDatasourceId() != null) {
+			validateDatasource(knowledge.getAgentId(), knowledgeDTO.getDatasourceId());
+			knowledge.setDatasourceId(knowledgeDTO.getDatasourceId());
+		}
+		if (knowledge.getDatasourceId() == null) {
+			throw new IllegalArgumentException("请先绑定数据源");
+		}
 		knowledge.setBusinessTerm(knowledgeDTO.getBusinessTerm());
 		knowledge.setDescription(knowledgeDTO.getDescription());
 		if (StringUtils.hasText(knowledgeDTO.getSynonyms()))
@@ -204,6 +219,9 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 			throw new RuntimeException("Knowledge not found with id: " + id);
 		}
 
+		if (knowledge.getDatasourceId() == null) {
+			throw new IllegalArgumentException("请先绑定数据源");
+		}
 		knowledge.setIsRecall(isRecall ? 1 : 0);
 		businessKnowledgeMapper.updateById(knowledge);
 
@@ -212,7 +230,8 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 			int updated = agentVectorStoreService.updateMetadata(
 					Map.of(Constant.AGENT_ID, knowledge.getAgentId().toString(), DocumentMetadataConstant.VECTOR_TYPE,
 							DocumentMetadataConstant.BUSINESS_TERM, DocumentMetadataConstant.DB_BUSINESS_TERM_ID, id),
-					Map.of(DocumentMetadataConstant.RECALL, isRecall));
+					Map.of(DocumentMetadataConstant.RECALL, isRecall, Constant.DATASOURCE_ID,
+							knowledge.getDatasourceId().toString()));
 			// 向量库里没有这条知识（旧版本刷新时删掉了未召回的知识，或从未向量化）：打开召回时补写
 			if (updated == 0 && isRecall) {
 				syncToVectorStore(knowledge);
@@ -226,11 +245,14 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 
 	@Override
 	public void refreshAllKnowledgeToVectorStore(String agentId) throws Exception {
-		// 该智能体所有未删除的知识都写入向量库，不论是否召回：召回开关写在文档 metadata 里（或由检索时的过滤条件按数据库排除），
+		// 未删除且已绑定数据源的知识都写入向量库，不论是否召回：召回开关写在文档 metadata 里（或由检索时的过滤条件按数据库排除），
 		// 只写已召回的知识会导致之后打开开关时向量库里找不到这条知识
-		List<BusinessKnowledge> knowledgeList = businessKnowledgeMapper.selectByAgentId(Long.valueOf(agentId));
+		List<BusinessKnowledge> knowledgeList = businessKnowledgeMapper.selectByAgentId(Long.valueOf(agentId), null)
+			.stream()
+			.filter(k -> k.getDatasourceId() != null)
+			.toList();
 
-		// 转换为 Document 并插入到 vectorStore
+		// 转换为 Document 并插入到 vectorStore；替换范围仍按 agent + vectorType，顺带清掉没有 datasourceId 的旧文档
 		if (!knowledgeList.isEmpty()) {
 			List<Document> documents = knowledgeList.stream()
 				.map(DocumentConverterUtil::convertBusinessKnowledgeToDocument)
@@ -262,6 +284,10 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 			throw new RuntimeException("BusinessKnowledge is processing, please wait.");
 		}
 
+		if (knowledge.getDatasourceId() == null) {
+			throw new IllegalArgumentException("请先绑定数据源");
+		}
+
 		// 非召回的不处理
 		if (knowledge.getIsRecall() == null || knowledge.getIsRecall() == 0) {
 			throw new RuntimeException("BusinessKnowledge is not recalled, please recall it first.");
@@ -281,6 +307,23 @@ public class BusinessKnowledgeServiceImpl implements BusinessKnowledgeService {
 			throw new RuntimeException("重试失败: " + e.getMessage());
 		}
 
+	}
+
+	@Override
+	public void deleteVectorsByDatasource(Integer datasourceId) {
+		for (BusinessKnowledge knowledge : businessKnowledgeMapper.selectByDatasourceId(datasourceId.longValue())) {
+			if (knowledge.getAgentId() != null && knowledge.getId() != null) {
+				agentVectorStoreService.deleteDocumentsByMetadata(knowledge.getAgentId().toString(),
+						vectorMetadata(knowledge));
+			}
+		}
+	}
+
+	private void validateDatasource(Long agentId, Long datasourceId) {
+		if (agentId == null || datasourceId == null
+				|| agentDatasourceMapper.selectByAgentIdAndDatasourceId(agentId, datasourceId.intValue()) == null) {
+			throw new IllegalArgumentException("数据源未关联到该智能体");
+		}
 	}
 
 }

@@ -55,19 +55,33 @@
 
 		<!-- 搜索栏 -->
 		<v-card variant="flat" border class="rounded-lg mb-4 pa-4">
-			<v-text-field
-				v-model="searchKeyword"
-				placeholder="请输入关键词搜索业务名词、描述或同义词..."
-				prepend-inner-icon="mdi-magnify"
-				variant="outlined"
-				density="compact"
-				clearable
-				hide-details
-				class="search-field"
-				style="max-width: 400px"
-				@keyup.enter="loadBusinessKnowledge"
-				@click:clear="handleClearSearch"
-			/>
+			<div class="d-flex flex-wrap ga-3 align-center">
+				<v-select
+					v-model="selectedDatasourceId"
+					:items="datasourceFilterOptions"
+					label="数据源"
+					item-title="title"
+					item-value="value"
+					variant="outlined"
+					density="compact"
+					hide-details
+					style="max-width: 260px"
+					@update:model-value="loadBusinessKnowledge"
+				/>
+				<v-text-field
+					v-model="searchKeyword"
+					placeholder="请输入关键词搜索业务名词、描述或同义词..."
+					prepend-inner-icon="mdi-magnify"
+					variant="outlined"
+					density="compact"
+					clearable
+					hide-details
+					class="search-field"
+					style="max-width: 400px"
+					@keyup.enter="loadBusinessKnowledge"
+					@click:clear="handleClearSearch"
+				/>
+			</div>
 		</v-card>
 
 		<!-- 数据表格 -->
@@ -80,6 +94,17 @@
 				:loading="loading"
 				:items-per-page-options="[10, 25, 50]"
 			>
+				<!-- 所属数据源 -->
+				<!-- eslint-disable-next-line vue/valid-v-slot -->
+				<template #item.datasourceId="{ item }">
+					<v-chip v-if="item.datasourceId" size="small" variant="tonal" color="blue-darken-1">
+						{{ getDatasourceName(item.datasourceId) }}
+					</v-chip>
+					<v-chip v-else size="small" variant="tonal" color="orange-darken-1">
+						未绑定
+					</v-chip>
+				</template>
+
 				<!-- 向量化状态 -->
 				<!-- eslint-disable-next-line vue/valid-v-slot -->
 				<template #item.embeddingStatus="{ item }">
@@ -203,6 +228,7 @@
 							variant="text"
 							color="orange-darken-1"
 							icon="mdi-reload"
+							:disabled="!item.datasourceId"
 							:loading="
 								item.id !== undefined ? retryLoadingMap[item.id] : false
 							"
@@ -214,9 +240,12 @@
 							variant="text"
 							color="grey-darken-1"
 							icon="mdi-bookmark-off"
+							:disabled="!item.datasourceId"
 							@click="toggleRecall(item, false)"
 						>
-							<v-tooltip activator="parent" location="top">取消召回</v-tooltip>
+							<v-tooltip activator="parent" location="top">
+								{{ item.datasourceId ? '取消召回' : '请先绑定数据源' }}
+							</v-tooltip>
 						</v-btn>
 						<v-btn
 							v-else
@@ -224,9 +253,12 @@
 							variant="text"
 							color="blue-darken-1"
 							icon="mdi-bookmark-plus"
+							:disabled="!item.datasourceId"
 							@click="toggleRecall(item, true)"
 						>
-							<v-tooltip activator="parent" location="top">设为召回</v-tooltip>
+							<v-tooltip activator="parent" location="top">
+								{{ item.datasourceId ? '设为召回' : '请先绑定数据源' }}
+							</v-tooltip>
 						</v-btn>
 						<v-btn
 							size="small"
@@ -307,6 +339,23 @@
 
 						<div class="mb-5">
 							<p class="text-body-2 font-weight-medium text-grey-darken-2 mb-2">
+								所属数据源 <span class="text-error">*</span>
+							</p>
+							<v-select
+								v-model="knowledgeForm.datasourceId"
+								:items="datasourceSelectOptions"
+								item-title="title"
+								item-value="value"
+								placeholder="请选择数据源"
+								variant="outlined"
+								density="compact"
+								:rules="[(v) => !!v || '请选择数据源']"
+								hide-details="auto"
+							/>
+						</div>
+
+						<div class="mb-5">
+							<p class="text-body-2 font-weight-medium text-grey-darken-2 mb-2">
 								描述 <span class="text-error">*</span>
 							</p>
 							<v-textarea
@@ -367,7 +416,14 @@ import businessKnowledgeService, {
 	type CreateBusinessKnowledgeDTO,
 	type UpdateBusinessKnowledgeDTO,
 } from '~/services/businessKnowledge/index';
+import agentDatasourceService from '~/services/agentDatasource/index';
 import { useCrudPage } from '~/composables/useCrudPage/index';
+
+interface AgentDatasourceOption {
+	datasourceId?: number;
+	isActive?: number;
+	datasource?: { name?: string };
+}
 
 // ——— 常量 ———
 const DEFAULT_AGENT_ID = 0;
@@ -385,6 +441,66 @@ const refreshLoading = ref(false);
 const searchKeyword = ref('');
 const currentEditId = ref<number | null>(null);
 const retryLoadingMap = ref<Record<number, boolean>>({});
+const agentDatasources = ref<AgentDatasourceOption[]>([]);
+const selectedDatasourceId = ref<number>(0);
+
+const datasourceFilterOptions = computed(() => [
+	{ title: '全部数据源', value: 0 },
+	...agentDatasources.value
+		.filter((item) => item.datasourceId != null)
+		.map((item) => ({
+			title: getDatasourceName(item.datasourceId!),
+			value: item.datasourceId!,
+		})),
+]);
+
+const datasourceSelectOptions = computed(() =>
+	agentDatasources.value
+		.filter((item) => item.datasourceId != null)
+		.map((item) => ({
+			title: getDatasourceName(item.datasourceId!),
+			value: item.datasourceId!,
+		})),
+);
+
+function getDatasourceName(datasourceId: number): string {
+	const matched = agentDatasources.value.find(
+		(item) => item.datasourceId === datasourceId,
+	);
+	return matched?.datasource?.name || `数据源 ${datasourceId}`;
+}
+
+function defaultDatasourceId(): number | undefined {
+	const active = agentDatasources.value.find((item) => item.isActive === 1);
+	if (active?.datasourceId) return active.datasourceId;
+	if (selectedDatasourceId.value) return selectedDatasourceId.value;
+	return agentDatasources.value[0]?.datasourceId;
+}
+
+async function loadDatasourceOptions(resetSelection = false) {
+	if (!agentId.value) {
+		agentDatasources.value = [];
+		if (resetSelection) selectedDatasourceId.value = 0;
+		return;
+	}
+	try {
+		agentDatasources.value =
+			(await agentDatasourceService.getAgentDatasource(
+				agentId.value,
+			)) as unknown as AgentDatasourceOption[];
+	} catch {
+		agentDatasources.value = [];
+	}
+	const ids = new Set(
+		agentDatasources.value
+			.map((item) => item.datasourceId)
+			.filter((id): id is number => id != null),
+	);
+	if (resetSelection || (selectedDatasourceId.value && !ids.has(selectedDatasourceId.value))) {
+		const active = agentDatasources.value.find((item) => item.isActive === 1);
+		selectedDatasourceId.value = active?.datasourceId ?? 0;
+	}
+}
 
 // ——— useCrudPage ———
 const {
@@ -409,6 +525,7 @@ const {
 	loadFn: () =>
 		businessKnowledgeService.list(
 			agentId.value,
+			selectedDatasourceId.value || undefined,
 			searchKeyword.value || undefined,
 		),
 	createFn: async (data) => {
@@ -426,19 +543,22 @@ const {
 		synonyms: '',
 		isRecall: false,
 		agentId: agentId.value,
+		datasourceId: defaultDatasourceId(),
 	}),
 });
 
 function openCreateDialog() {
-	// Ensure agentId is current before opening
+	// Ensure agentId / datasourceId are current before opening
 	_openCreateDialog();
 	knowledgeForm.value.agentId = agentId.value;
+	knowledgeForm.value.datasourceId = defaultDatasourceId();
 }
 
 // ——— 表格列定义 ———
 const headers = [
 	{ title: 'ID', key: 'id', width: '70px', sortable: true },
 	{ title: '业务名词', key: 'businessTerm', minWidth: '130px' },
+	{ title: '数据源', key: 'datasourceId', width: '150px', sortable: false },
 	{ title: '描述', key: 'description', minWidth: '180px', sortable: false },
 	{ title: '同义词', key: 'synonyms', minWidth: '160px', sortable: false },
 	{
@@ -500,12 +620,14 @@ async function saveKnowledge() {
 		synonyms: knowledgeForm.value.synonyms,
 		isRecall: knowledgeForm.value.isRecall,
 		agentId: agentId.value,
+		datasourceId: knowledgeForm.value.datasourceId!,
 	};
 	const updateData: UpdateBusinessKnowledgeDTO = {
 		businessTerm: knowledgeForm.value.businessTerm,
 		description: knowledgeForm.value.description,
 		synonyms: knowledgeForm.value.synonyms,
 		agentId: agentId.value,
+		datasourceId: knowledgeForm.value.datasourceId ?? null,
 	};
 	const ok = await saveItem(createData, updateData, currentEditId.value);
 	if (ok) {
@@ -604,7 +726,15 @@ function handleRefreshVectorStore() {
 }
 
 // ——— 生命周期 ———
-onMounted(() => loadBusinessKnowledge());
+watch(agentId, async () => {
+	await loadDatasourceOptions(true);
+	await loadBusinessKnowledge();
+});
+
+onMounted(async () => {
+	await loadDatasourceOptions(true);
+	await loadBusinessKnowledge();
+});
 </script>
 
 <style scoped></style>

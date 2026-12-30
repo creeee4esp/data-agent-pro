@@ -37,6 +37,8 @@ export interface BusinessKnowledgeVO {
   isRecall: boolean;
   /** 关联的智能体 ID */
   agentId: number;
+  /** 所属数据源 ID；历史未绑定行为 null */
+  datasourceId?: number | null;
   /** 创建时间 */
   createdTime?: string;
   /** 更新时间 */
@@ -61,6 +63,8 @@ export interface CreateBusinessKnowledgeDTO {
   isRecall: boolean;
   /** 智能体 ID */
   agentId: number;
+  /** 所属数据源 ID */
+  datasourceId: number;
 }
 
 /**
@@ -75,6 +79,8 @@ export interface UpdateBusinessKnowledgeDTO {
   synonyms: string;
   /** 智能体 ID */
   agentId: number;
+  /** 所属数据源 ID；不传保持原归属 */
+  datasourceId?: number | null;
 }
 
 const API_BASE_URL = '/api/business-knowledge';
@@ -86,12 +92,20 @@ class BusinessKnowledgeService {
   /**
    * @description 获取业务术语列表
    * @param {number} agentId - 智能体 ID
+   * @param {number} [datasourceId] - 数据源 ID，不传返回全部数据源
    * @param {string} [keyword] - 搜索关键词
    * @returns {Promise<BusinessKnowledgeVO[]>} 术语列表
    */
-  async list(agentId: number, keyword?: string): Promise<BusinessKnowledgeVO[]> {
+  async list(
+    agentId: number,
+    datasourceId?: number,
+    keyword?: string,
+  ): Promise<BusinessKnowledgeVO[]> {
     try {
       const params: Record<string, string> = { agentId: agentId.toString() };
+      if (datasourceId) {
+        params.datasourceId = datasourceId.toString();
+      }
       if (keyword) {
         params.keyword = keyword;
       }

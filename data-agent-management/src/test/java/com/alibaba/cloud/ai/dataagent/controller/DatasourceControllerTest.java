@@ -22,6 +22,7 @@ import com.alibaba.cloud.ai.dataagent.entity.Datasource;
 import com.alibaba.cloud.ai.dataagent.entity.LogicalRelation;
 import com.alibaba.cloud.ai.dataagent.exception.InternalServerException;
 import com.alibaba.cloud.ai.dataagent.exception.InvalidInputException;
+import com.alibaba.cloud.ai.dataagent.service.business.BusinessKnowledgeService;
 import com.alibaba.cloud.ai.dataagent.service.datasource.DatasourceService;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaSyncService;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.graph.SchemaGraphCache;
@@ -52,11 +53,15 @@ class DatasourceControllerTest {
 	@Mock
 	private SchemaGraphCache schemaGraphCache;
 
+	@Mock
+	private BusinessKnowledgeService businessKnowledgeService;
+
 	private DatasourceController datasourceController;
 
 	@BeforeEach
 	void setUp() {
-		datasourceController = new DatasourceController(datasourceService, schemaSyncService, schemaGraphCache);
+		datasourceController = new DatasourceController(datasourceService, schemaSyncService, schemaGraphCache,
+				businessKnowledgeService);
 	}
 
 	@Test
@@ -370,8 +375,9 @@ class DatasourceControllerTest {
 		ApiResponse result = datasourceController.deleteDatasource(1);
 
 		assertTrue(result.isSuccess());
-		var order = inOrder(schemaSyncService, datasourceService, schemaGraphCache);
+		var order = inOrder(schemaSyncService, businessKnowledgeService, datasourceService, schemaGraphCache);
 		order.verify(schemaSyncService).deleteAll(1);
+		order.verify(businessKnowledgeService).deleteVectorsByDatasource(1);
 		order.verify(datasourceService).deleteDatasource(1);
 		order.verify(schemaGraphCache).invalidate(1);
 	}

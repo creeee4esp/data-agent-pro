@@ -25,14 +25,18 @@ import java.util.List;
 public interface BusinessKnowledgeMapper {
 
 	/**
-	 * Query business knowledge list by agent ID
+	 * Query business knowledge list by agent ID, optionally scoped to a datasource
 	 */
 	@Select("""
+			<script>
 			SELECT * FROM business_knowledge
 			WHERE agent_id = #{agentId} AND is_deleted = 0
+			<if test="datasourceId != null">AND datasource_id = #{datasourceId}</if>
 			ORDER BY created_time DESC
+			</script>
 			""")
-	List<BusinessKnowledge> selectByAgentId(@Param("agentId") Long agentId);
+	List<BusinessKnowledge> selectByAgentId(@Param("agentId") Long agentId,
+			@Param("datasourceId") Long datasourceId);
 
 	/**
 	 * Query all business knowledge list
@@ -40,22 +44,30 @@ public interface BusinessKnowledgeMapper {
 	@Select("SELECT * FROM business_knowledge WHERE is_deleted = 0 ORDER BY created_time DESC")
 	List<BusinessKnowledge> selectAll();
 
+	/** 按数据源查全部行（含已逻辑删除），删除数据源前清理向量用。 */
+	@Select("SELECT * FROM business_knowledge WHERE datasource_id = #{datasourceId}")
+	List<BusinessKnowledge> selectByDatasourceId(@Param("datasourceId") Long datasourceId);
+
 	/**
-	 * Search in a specific agent scope by keyword
+	 * Search in a specific agent/datasource scope by keyword
 	 */
 	@Select("""
+			<script>
 			SELECT * FROM business_knowledge
 			WHERE agent_id = #{agentId} AND is_deleted = 0
+			<if test="datasourceId != null">AND datasource_id = #{datasourceId}</if>
 			  AND (business_term LIKE CONCAT('%', #{keyword}, '%')
 			    OR description LIKE CONCAT('%', #{keyword}, '%')
 			    OR synonyms LIKE CONCAT('%', #{keyword}, '%'))
 			ORDER BY created_time DESC
+			</script>
 			""")
-	List<BusinessKnowledge> searchInAgent(@Param("agentId") Long agentId, @Param("keyword") String keyword);
+	List<BusinessKnowledge> searchInAgent(@Param("agentId") Long agentId, @Param("datasourceId") Long datasourceId,
+			@Param("keyword") String keyword);
 
 	@Insert("""
-			INSERT INTO business_knowledge (business_term, description, synonyms, is_recall, agent_id, created_time, updated_time, embedding_status, is_deleted)
-			VALUES (#{businessTerm}, #{description}, #{synonyms}, #{isRecall}, #{agentId}, NOW(), NOW(), #{embeddingStatus}, #{isDeleted})
+			INSERT INTO business_knowledge (business_term, description, synonyms, is_recall, agent_id, datasource_id, created_time, updated_time, embedding_status, is_deleted)
+			VALUES (#{businessTerm}, #{description}, #{synonyms}, #{isRecall}, #{agentId}, #{datasourceId}, NOW(), NOW(), #{embeddingStatus}, #{isDeleted})
 			""")
 	@Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
 	int insert(BusinessKnowledge knowledge);
@@ -69,6 +81,7 @@ public interface BusinessKnowledgeMapper {
 				<if test="synonyms != null">synonyms = #{synonyms},</if>
 				<if test="isRecall != null">is_recall = #{isRecall},</if>
 				<if test="agentId != null">agent_id = #{agentId},</if>
+				<if test="datasourceId != null">datasource_id = #{datasourceId},</if>
 				<if test="embeddingStatus != null">embedding_status = #{embeddingStatus},</if>
 				<if test="errorMsg != null">error_msg = #{errorMsg},</if>
 				<if test="isDeleted != null">is_deleted = #{isDeleted},</if>
@@ -93,9 +106,10 @@ public interface BusinessKnowledgeMapper {
 
 	@Select("""
 			SELECT id FROM business_knowledge
-			WHERE agent_id = #{agentId} AND is_recall = 1 AND is_deleted = 0
+			WHERE agent_id = #{agentId} AND datasource_id = #{datasourceId}
+			  AND is_recall = 1 AND is_deleted = 0
 			""")
-	List<Long> selectRecalledKnowledgeIds(@Param("agentId") Long agentId);
+	List<Long> selectRecalledKnowledgeIds(@Param("agentId") Long agentId, @Param("datasourceId") Long datasourceId);
 
 	@Update("""
 			UPDATE business_knowledge

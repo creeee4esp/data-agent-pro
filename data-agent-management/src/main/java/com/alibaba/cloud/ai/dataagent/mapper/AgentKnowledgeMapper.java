@@ -77,17 +77,22 @@ public interface AgentKnowledgeMapper {
 	@Select("""
 			<script>
 			SELECT * FROM agent_knowledge
-			WHERE agent_id = #{queryDTO.agentId}
-			<if test="queryDTO.title != null and queryDTO.title != ''">
-				AND title LIKE CONCAT('%', #{queryDTO.title}, '%')
-			</if>
-			<if test="queryDTO.type != null and queryDTO.type != ''">
-				AND type = #{queryDTO.type}
-			</if>
-			<if test="queryDTO.embeddingStatus != null and queryDTO.embeddingStatus != ''">
-				AND embedding_status = #{queryDTO.embeddingStatus}
-			</if>
-			AND is_deleted = 0
+			<where>
+				<if test="queryDTO.agentId != null">
+					agent_id = #{queryDTO.agentId}
+				</if>
+				<if test="queryDTO.title != null and queryDTO.title != ''">
+					AND title LIKE CONCAT('%', #{queryDTO.title}, '%')
+				</if>
+				<if test="queryDTO.type != null and queryDTO.type != ''">
+					AND type = #{queryDTO.type}
+				</if>
+				<if test="queryDTO.embeddingStatus != null and queryDTO.embeddingStatus != ''">
+					AND embedding_status = #{queryDTO.embeddingStatus}
+				</if>
+				AND is_deleted = 0
+			</where>
+			ORDER BY id DESC
 			LIMIT #{offset}, #{queryDTO.pageSize}
 			</script>
 			""")
@@ -97,17 +102,21 @@ public interface AgentKnowledgeMapper {
 	@Select("""
 			<script>
 			SELECT COUNT(*) FROM agent_knowledge
-			WHERE agent_id = #{queryDTO.agentId}
-			<if test="queryDTO.title != null and queryDTO.title != ''">
-				AND title LIKE CONCAT('%', #{queryDTO.title}, '%')
-			</if>
-			<if test="queryDTO.type != null and queryDTO.type != ''">
-				AND type = #{queryDTO.type}
-			</if>
-			<if test="queryDTO.embeddingStatus != null and queryDTO.embeddingStatus != ''">
-				AND embedding_status = #{queryDTO.embeddingStatus}
-			</if>
-			AND is_deleted = 0
+			<where>
+				<if test="queryDTO.agentId != null">
+					agent_id = #{queryDTO.agentId}
+				</if>
+				<if test="queryDTO.title != null and queryDTO.title != ''">
+					AND title LIKE CONCAT('%', #{queryDTO.title}, '%')
+				</if>
+				<if test="queryDTO.type != null and queryDTO.type != ''">
+					AND type = #{queryDTO.type}
+				</if>
+				<if test="queryDTO.embeddingStatus != null and queryDTO.embeddingStatus != ''">
+					AND embedding_status = #{queryDTO.embeddingStatus}
+				</if>
+				AND is_deleted = 0
+			</where>
 			</script>
 			""")
 	Long countByConditions(@Param("queryDTO") AgentKnowledgeQueryDTO queryDTO);
