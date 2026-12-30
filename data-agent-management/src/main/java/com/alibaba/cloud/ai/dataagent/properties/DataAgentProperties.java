@@ -88,6 +88,36 @@ public class DataAgentProperties {
 	 */
 	private SchemaInit schemaInit = new SchemaInit();
 
+	/**
+	 * 用大模型补充表和列的注释，前缀 spring.ai.alibaba.data-agent.annotation（schema annotation spec 第 9
+	 * 节）
+	 */
+	private Annotation annotation = new Annotation();
+
+	@Getter
+	@Setter
+	public static class Annotation {
+
+		/** 同时生成几张表 */
+		private int concurrency = 4;
+
+		/** 每张表抽样的行数 */
+		private int sampleRows = 200;
+
+		/** 宽表每次调用最多的列数 */
+		private int columnsPerCall = 60;
+
+		/** 是否把样本值发给模型；关闭时只发画像统计 */
+		private boolean sendSamples = true;
+
+		/** 执行中多久写一次进度和心跳 */
+		private Duration heartbeatInterval = Duration.ofSeconds(5);
+
+		/** 心跳超过这么久没有更新的未结束任务判定为中断 */
+		private Duration staleAfter = Duration.ofSeconds(60);
+
+	}
+
 	@Getter
 	@Setter
 	public static class SchemaInit {

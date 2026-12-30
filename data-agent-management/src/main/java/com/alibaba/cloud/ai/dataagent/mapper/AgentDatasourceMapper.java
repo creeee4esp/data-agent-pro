@@ -62,6 +62,10 @@ public interface AgentDatasourceMapper {
 	@Delete("DELETE FROM agent_datasource WHERE datasource_id = #{datasourceId}")
 	int deleteAllByDatasourceId(@Param("datasourceId") Integer datasourceId);
 
+	/** 绑定了这个数据源的任意一个智能体（启用的优先）；没有时为 null。 */
+	@Select("SELECT agent_id FROM agent_datasource WHERE datasource_id = #{datasourceId} ORDER BY is_active DESC, id LIMIT 1")
+	Long selectAnyAgentIdByDatasourceId(@Param("datasourceId") Integer datasourceId);
+
 	@Insert("INSERT INTO agent_datasource (agent_id, datasource_id, is_active) VALUES (#{agentId}, #{datasourceId}, 1)")
 	int createNewRelationEnabled(@Param("agentId") Long agentId, @Param("datasourceId") Integer datasourceId);
 

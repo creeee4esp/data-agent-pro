@@ -106,7 +106,7 @@ public class SchemaInitJobService implements DisposableBean {
 	public record Submission(SchemaInitJob job, boolean created) {
 	}
 
-	private record Resync(Long agentId, List<String> tables) {
+	private record Resync(Long agentId, List<String> tables, SchemaInitJobStatus.Trigger trigger) {
 	}
 
 	/**
@@ -162,8 +162,8 @@ public class SchemaInitJobService implements DisposableBean {
 
 	private void rememberResync(SchemaInitJobStatus.Trigger trigger, Long agentId, Integer datasourceId,
 			List<String> tables) {
-		if (trigger == SchemaInitJobStatus.Trigger.TABLES_SAVED) {
-			pendingResync.put(datasourceId, new Resync(agentId, List.copyOf(tables)));
+		if (trigger == SchemaInitJobStatus.Trigger.TABLES_SAVED || trigger == SchemaInitJobStatus.Trigger.ANNOTATION) {
+			pendingResync.put(datasourceId, new Resync(agentId, List.copyOf(tables), trigger));
 		}
 	}
 
@@ -232,7 +232,7 @@ public class SchemaInitJobService implements DisposableBean {
 		Resync resync = pendingResync.remove(datasourceId);
 		if (resync != null) {
 			try {
-				submit(resync.agentId(), datasourceId, resync.tables(), SchemaInitJobStatus.Trigger.TABLES_SAVED,
+				submit(resync.agentId(), datasourceId, resync.tables(), resync.trigger(),
 						SchemaInitJobStatus.Mode.INCREMENTAL);
 			}
 			catch (RuntimeException e) {

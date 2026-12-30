@@ -40,7 +40,9 @@ public enum SchemaInitJobStatus {
 		/** 启动时自动初始化已发布的智能体 */
 		STARTUP,
 		/** 保存选表后自动同步 */
-		TABLES_SAVED
+		TABLES_SAVED,
+		/** 审核补充注释后自动同步 */
+		ANNOTATION
 
 	}
 

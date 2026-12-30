@@ -25,11 +25,14 @@ import com.alibaba.cloud.ai.dataagent.connector.accessor.AccessorFactory;
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.dto.ModelConfigDTO;
 import com.alibaba.cloud.ai.dataagent.dto.datasource.SchemaInitRequest;
+import com.alibaba.cloud.ai.dataagent.entity.SchemaAnnotation;
 import com.alibaba.cloud.ai.dataagent.entity.SchemaDocSnapshot;
 import com.alibaba.cloud.ai.dataagent.enums.ModelType;
+import com.alibaba.cloud.ai.dataagent.mapper.SchemaAnnotationMapper;
 import com.alibaba.cloud.ai.dataagent.mapper.SchemaDocSnapshotMapper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.ModelConfigDataService;
+import com.alibaba.cloud.ai.dataagent.service.annotation.AnnotationOverlay;
 import com.alibaba.cloud.ai.dataagent.service.vector.MetadataDocumentRetriever;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreServiceImpl;
@@ -81,6 +84,10 @@ class SchemaSyncServiceTest {
 	private SchemaSyncService service;
 
 	private SchemaInitRequest request;
+
+	private SchemaAnnotationMapper annotationMapper;
+
+	private final List<SchemaAnnotation> annotations = new ArrayList<>();
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -134,9 +141,12 @@ class SchemaSyncServiceTest {
 		modelConfigDataService = mock(ModelConfigDataService.class);
 		useModel("qwen3-embedding:0.6b");
 
+		annotationMapper = mock(SchemaAnnotationMapper.class);
+		when(annotationMapper.selectByDatasource(DS)).thenAnswer(invocation -> annotations);
 		service = new SchemaSyncService(mock(SchemaService.class), accessorFactory,
 				new TableMetadataService(accessorFactory, new ObjectMapper()), vectorStoreService, snapshotMapper,
-				modelConfigDataService, properties, mock(PlatformTransactionManager.class));
+				modelConfigDataService, properties, mock(PlatformTransactionManager.class),
+				new AnnotationOverlay(annotationMapper));
 
 		database.put("orders", new FakeTable("订单表", new FakeColumn("id", "INT", "订单ID", true),
 				new FakeColumn("amount", "DECIMAL", "金额", false)));
@@ -301,6 +311,43 @@ class SchemaSyncServiceTest {
 
 		assertThat(storedDocuments()).isEmpty();
 		assertThat(snapshotMapper.rows).isEmpty();
+	}
+
+	@Test
+	void acceptedAnnotationReplacesAMissingCommentAndGoesStaleWhenTheColumnChanges() throws Exception {
+		database.get("orders").columns.get(1).comment = null;
+		sync();
+		ColumnInfoBO amount = ColumnInfoBO.builder().name("amount").type("DECIMAL").build();
+		annotations.add(SchemaAnnotation.builder()
+			.id(1L)
+			.datasourceId(DS)
+			.scope(SchemaAnnotation.SCOPE_COLUMN)
+			.tableName("orders")
+			.columnName("amount")
+			.source(SchemaAnnotation.SOURCE_LLM)
+			.description("实付金额（元）")
+			.synonyms("支付金额")
+			.confidence("LOW")
+			.status(SchemaAnnotation.STATUS_ACCEPTED)
+			.structureHash(
+					com.alibaba.cloud.ai.dataagent.service.annotation.AnnotationRules.columnHash("orders", amount))
+			.build());
+
+		SchemaSyncService.SyncResult result = sync();
+
+		assertThat(result.reembedded()).isEqualTo(1);
+		Document doc = column("orders", "amount");
+		assertThat(doc.getText()).contains("实付金额（元）（推测）；又称：支付金额");
+		assertThat(doc.getMetadata()).containsEntry(AnnotationOverlay.DESCRIPTION_SOURCE, "LLM");
+		assertThat(sync()).isEqualTo(SchemaSyncService.SyncResult.NONE);
+
+		// 类型变了：注释过期，不再生效，回到没有注释
+		database.get("orders").columns.set(1, new FakeColumn("amount", "BIGINT", null, false));
+		sync();
+		org.mockito.Mockito.verify(annotationMapper)
+			.updateStatusByIds(org.mockito.ArgumentMatchers.eq(List.of(1L)),
+					org.mockito.ArgumentMatchers.eq(SchemaAnnotation.STATUS_STALE), any());
+		assertThat(column("orders", "amount").getText()).doesNotContain("实付金额");
 	}
 
 	@Test

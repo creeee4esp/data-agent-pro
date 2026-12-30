@@ -253,6 +253,15 @@
 							逻辑外键
 						</v-btn>
 						<v-btn
+							variant="text"
+							size="small"
+							color="primary"
+							class="text-none font-weight-bold"
+							@click="openAnnotations(item)"
+						>
+							注释
+						</v-btn>
+						<v-btn
 							icon="mdi-pencil-outline"
 							variant="text"
 							size="small"
@@ -533,6 +542,14 @@ async function handleTestConnection(item: Datasource) {
 	} finally {
 		testingId.value = null;
 	}
+}
+
+function openAnnotations(item: Datasource) {
+	if (!item.id) return;
+	navigateTo({
+		path: `/system/data-sources/${item.id}/annotations`,
+		query: agentId.value ? { agentId: agentId.value } : {},
+	});
 }
 
 function openFkDialog(item: Datasource) {

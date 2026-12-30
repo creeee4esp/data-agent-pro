@@ -21,6 +21,7 @@ import com.alibaba.cloud.ai.dataagent.bo.schema.TableInfoBO;
 import com.alibaba.cloud.ai.dataagent.constant.Constant;
 import com.alibaba.cloud.ai.dataagent.constant.DocumentMetadataConstant;
 import com.alibaba.cloud.ai.dataagent.enums.BizDataSourceTypeEnum;
+import com.alibaba.cloud.ai.dataagent.service.annotation.AnnotationOverlay;
 import com.alibaba.cloud.ai.dataagent.service.schemalink.index.TableFamilyClassifier;
 import com.alibaba.cloud.ai.dataagent.util.JsonUtil;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
@@ -34,7 +35,7 @@ import com.alibaba.cloud.ai.dataagent.dto.schema.TableDTO;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.DynamicFilterService;
 import com.fasterxml.jackson.core.type.TypeReference;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -42,6 +43,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.BatchingStrategy;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
 
@@ -61,7 +63,7 @@ import static com.alibaba.cloud.ai.dataagent.util.DocumentConverterUtil.convertT
  */
 @Slf4j
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class SchemaServiceImpl implements SchemaService {
 
 	private final ExecutorService dbOperationExecutor;
@@ -80,6 +82,14 @@ public class SchemaServiceImpl implements SchemaService {
 	 * Vector storage service
 	 */
 	private final AgentVectorStoreService agentVectorStoreService;
+
+	/** 补充注释的覆盖；离线脚本和测试里手动构造时为空 */
+	private AnnotationOverlay annotationOverlay;
+
+	@Autowired(required = false)
+	public void setAnnotationOverlay(AnnotationOverlay annotationOverlay) {
+		this.annotationOverlay = annotationOverlay;
+	}
 
 	@Override
 	public void buildSchemaFromDocuments(String agentId, List<Document> currentColumnDocuments,
@@ -177,12 +187,18 @@ public class SchemaServiceImpl implements SchemaService {
 
 		log.info("Successfully processed all tables for datasource: {}", datasourceId);
 
+		// 用生效的补充注释覆盖描述（schema annotation spec 6.2）
+		Map<String, String> descriptionSources = annotationOverlay == null ? Map.of()
+				: annotationOverlay.apply(datasourceId, tables);
+
 		// 转换为文档
 		List<Document> columnDocs = convertColumnsToDocuments(datasourceId, tables);
 		List<Document> tableDocs = convertTablesToDocuments(datasourceId, tables);
 
 		// 表家族分组，写入文档 metadata
 		applyFamilies(tables, tableDocs, columnDocs);
+		AnnotationOverlay.tagSources(tableDocs, descriptionSources);
+		AnnotationOverlay.tagSources(columnDocs, descriptionSources);
 
 		// 存储文档
 		log.info("Storing {} columns and {} tables for datasource: {}", columnDocs.size(), tableDocs.size(),

@@ -30,6 +30,7 @@ import com.alibaba.cloud.ai.dataagent.enums.ModelType;
 import com.alibaba.cloud.ai.dataagent.mapper.SchemaDocSnapshotMapper;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.ModelConfigDataService;
+import com.alibaba.cloud.ai.dataagent.service.annotation.AnnotationOverlay;
 import com.alibaba.cloud.ai.dataagent.service.schema.SchemaDocDigest.Key;
 import com.alibaba.cloud.ai.dataagent.service.vectorstore.AgentVectorStoreService;
 import lombok.extern.slf4j.Slf4j;
@@ -95,10 +96,13 @@ public class SchemaSyncService {
 
 	private final TransactionTemplate transactionTemplate;
 
+	private final AnnotationOverlay annotationOverlay;
+
 	public SchemaSyncService(SchemaService schemaService, AccessorFactory accessorFactory,
 			TableMetadataService tableMetadataService, AgentVectorStoreService vectorStoreService,
 			SchemaDocSnapshotMapper snapshotMapper, ModelConfigDataService modelConfigDataService,
-			DataAgentProperties properties, PlatformTransactionManager transactionManager) {
+			DataAgentProperties properties, PlatformTransactionManager transactionManager,
+			AnnotationOverlay annotationOverlay) {
 		this.schemaService = schemaService;
 		this.accessorFactory = accessorFactory;
 		this.tableMetadataService = tableMetadataService;
@@ -107,6 +111,7 @@ public class SchemaSyncService {
 		this.modelConfigDataService = modelConfigDataService;
 		this.properties = properties;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
+		this.annotationOverlay = annotationOverlay;
 	}
 
 	/** 一次同步处理的文档数 */
@@ -160,7 +165,9 @@ public class SchemaSyncService {
 		progress.reading(tables.size());
 		Map<String, List<ColumnInfoBO>> columnsByTable = readColumns(accessor, config, tables, progress);
 		tableMetadataService.applyStructure(tables, columnsByTable, foreignKeyMap);
-		Map<Key, Expected> expected = expectedDocuments(datasourceId, tables, storesTableText);
+		// 用生效的补充注释覆盖描述（schema annotation spec 6.2），文本变了的文档会被重算
+		Map<String, String> descriptionSources = annotationOverlay.apply(datasourceId, tables);
+		Map<Key, Expected> expected = expectedDocuments(datasourceId, tables, storesTableText, descriptionSources);
 
 		// 5.2 快照
 		Map<Key, SchemaDocSnapshot> snapshot = loadSnapshot(datasourceId, storesTableText, model);
@@ -282,10 +289,12 @@ public class SchemaSyncService {
 
 	/** 按当前结构生成的文档（不含样本值），按身份索引。 */
 	private Map<Key, Expected> expectedDocuments(Integer datasourceId, List<TableInfoBO> tables,
-			boolean storesTableText) {
+			boolean storesTableText, Map<String, String> descriptionSources) {
 		List<Document> tableDocs = convertTablesToDocuments(datasourceId, tables);
 		List<Document> columnDocs = convertColumnsToDocuments(datasourceId, tables);
 		SchemaServiceImpl.applyFamilies(tables, tableDocs, columnDocs);
+		AnnotationOverlay.tagSources(tableDocs, descriptionSources);
+		AnnotationOverlay.tagSources(columnDocs, descriptionSources);
 		Map<String, ColumnInfoBO> columnInfo = new HashMap<>();
 		for (TableInfoBO table : tables) {
 			for (ColumnInfoBO column : table.getColumns()) {
